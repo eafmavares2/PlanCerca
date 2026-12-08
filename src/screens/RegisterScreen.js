@@ -1,3 +1,4 @@
+
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -9,7 +10,7 @@ import {
   TextInput,
   TouchableOpacity,
 } from 'react-native';
-import { supabase } from '../lib/supabase';
+import { apiRequest } from '../services/api';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -39,18 +40,28 @@ export default function RegisterScreen({ navigation }) {
     setFormError('');
     setSubmitting(true);
 
-    const { error } = await supabase.auth.signUp({
-      email: email.trim().toLowerCase(),
-      password,
-      options: {
-        data: { full_name: name.trim() },
-      },
-    });
+    try {
+      const data = await apiRequest('/auth/register', 'POST', {
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        password,
+      });
 
-    setSubmitting(false);
+      if (!data || data.success === false) {
+        throw new Error(data?.message || 'No se pudo crear la cuenta.');
+      }
 
-    if (error) {
-      setFormError(error.message);
+      setName('');
+      setEmail('');
+      setPassword('');
+
+      navigation.goBack();
+    } catch (error) {
+      setFormError(
+        error.message || 'Ocurrió un error al crear la cuenta.'
+      );
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -59,11 +70,17 @@ export default function RegisterScreen({ navigation }) {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView contentContainerStyle={styles.formContent} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.formContent}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={styles.title}>
           Únete a Plan<Text style={styles.accent}>Cerca</Text>
         </Text>
-        <Text style={styles.subtitle}>Organiza tus entrenamientos, nutrición e hidratación.</Text>
+
+        <Text style={styles.subtitle}>
+          Organiza tus entrenamientos, nutrición e hidratación.
+        </Text>
 
         <TextInput
           style={styles.input}
@@ -123,9 +140,13 @@ export default function RegisterScreen({ navigation }) {
           )}
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={() => navigation.goBack()} accessibilityRole="button">
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+        >
           <Text style={styles.linkText}>
-            ¿Ya tienes cuenta? <Text style={styles.accent}>Inicia sesión</Text>
+            ¿Ya tienes cuenta?{' '}
+            <Text style={styles.accent}>Inicia sesión</Text>
           </Text>
         </TouchableOpacity>
       </ScrollView>

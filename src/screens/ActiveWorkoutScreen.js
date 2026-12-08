@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { supabase } from '../lib/supabase';
+import { crearRegistro } from '../services/api';
 
 const QUICK_EXERCISES = [
   { name: 'Press de Banca', muscle_group: 'Pecho' },
@@ -116,7 +116,9 @@ export default function ActiveWorkoutScreen({
         if (ex.id !== exerciseId) return ex;
         return {
           ...ex,
-          sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: value } : s)),
+          sets: ex.sets.map((s) =>
+            s.id === setId ? { ...s, [field]: value } : s
+          ),
         };
       })
     );
@@ -203,30 +205,37 @@ export default function ActiveWorkoutScreen({
         })),
     }));
 
-    const { error } = await supabase.from('strength_workouts').insert({
-      user_id: userId,
-      routine_id: routine?.id ?? null,
-      routine_name: workoutTitle.trim() || 'Entrenamiento libre',
-      duration_seconds: elapsedSeconds,
-      total_volume_kg: Math.round(totalVolumeKg * 100) / 100,
-      completed_sets: completedSets,
-      exercises_log: exercisesLog,
-    });
+    try {
+      await crearRegistro('strength_workouts', {
+        routine_id: routine?.id ?? null,
+        routine_name: workoutTitle.trim() || 'Entrenamiento libre',
+        duration_seconds: elapsedSeconds,
+        total_volume_kg: Math.round(totalVolumeKg * 100) / 100,
+        completed_sets: completedSets,
+        exercises_log: exercisesLog,
+      });
 
-    setSaving(false);
-
-    if (error) {
-      setStatusError(`Error al guardar: ${error.message}`);
-      return;
+      setSaving(false);
+      await onWorkoutFinished();
+      onClose();
+    } catch (error) {
+      setSaving(false);
+      setStatusError(
+        `Error al guardar: ${error.message || 'No se pudo guardar el entrenamiento.'}`
+      );
     }
-
-    await onWorkoutFinished();
-    onClose();
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={() => setConfirmDiscard(true)}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onRequestClose={() => setConfirmDiscard(true)}
+    >
+      <SafeAreaView
+        style={styles.safeArea}
+        edges={['top', 'left', 'right', 'bottom']}
+      >
         <KeyboardAvoidingView
           style={styles.container}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -248,6 +257,7 @@ export default function ActiveWorkoutScreen({
               <View style={styles.timerBadge}>
                 <Ionicons name="time-outline" size={16} color="#00E676" />
               </View>
+
               <TouchableOpacity
                 style={[styles.finishBtn, saving && { opacity: 0.7 }]}
                 onPress={handleFinishWorkout}
@@ -262,18 +272,22 @@ export default function ActiveWorkoutScreen({
             </View>
           </View>
 
-          {/* Barra de métricas en vivo: Duración, Volumen, Series */}
+          {/* Barra de métricas en vivo */}
           <View style={styles.liveStatsBar}>
             <View style={styles.liveStatItem}>
               <Text style={styles.liveStatLabel}>Duración</Text>
-              <Text style={styles.liveStatHighlight}>{formatDuration(elapsedSeconds)}</Text>
+              <Text style={styles.liveStatHighlight}>
+                {formatDuration(elapsedSeconds)}
+              </Text>
             </View>
+
             <View style={styles.liveStatItem}>
               <Text style={styles.liveStatLabel}>Volumen</Text>
               <Text style={styles.liveStatValue}>
                 {Math.round(totalVolumeKg).toLocaleString()} kg
               </Text>
             </View>
+
             <View style={styles.liveStatItem}>
               <Text style={styles.liveStatLabel}>Series</Text>
               <Text style={styles.liveStatValue}>{completedSets}</Text>
@@ -295,8 +309,14 @@ export default function ActiveWorkoutScreen({
           >
             {exercises.length === 0 ? (
               <View style={styles.emptyWorkoutBox}>
-                <Ionicons name="barbell-outline" size={34} color="#77858F" />
-                <Text style={styles.emptyWorkoutTitle}>Entrenamiento vacío</Text>
+                <Ionicons
+                  name="barbell-outline"
+                  size={34}
+                  color="#77858F"
+                />
+                <Text style={styles.emptyWorkoutTitle}>
+                  Entrenamiento vacío
+                </Text>
                 <Text style={styles.emptyWorkoutDesc}>
                   Agrega ejercicios para comenzar a registrar tus series y pesos.
                 </Text>
@@ -307,28 +327,54 @@ export default function ActiveWorkoutScreen({
                   {/* Cabecera del ejercicio */}
                   <View style={styles.exerciseHeader}>
                     <View style={styles.exerciseIcon}>
-                      <Ionicons name="barbell" size={18} color="#00E676" />
+                      <Ionicons
+                        name="barbell"
+                        size={18}
+                        color="#00E676"
+                      />
                     </View>
+
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.exerciseName}>{exercise.name}</Text>
-                      <Text style={styles.exerciseMuscle}>{exercise.muscle_group}</Text>
+                      <Text style={styles.exerciseName}>
+                        {exercise.name}
+                      </Text>
+                      <Text style={styles.exerciseMuscle}>
+                        {exercise.muscle_group}
+                      </Text>
                     </View>
+
                     <TouchableOpacity
                       style={styles.removeExBtn}
                       onPress={() => removeExercise(exercise.id)}
                     >
-                      <Ionicons name="trash-outline" size={18} color="#FF8A80" />
+                      <Ionicons
+                        name="trash-outline"
+                        size={18}
+                        color="#FF8A80"
+                      />
                     </TouchableOpacity>
                   </View>
 
-                  {/* Encabezado de columnas estilo Hevy */}
+                  {/* Encabezado de columnas */}
                   <View style={styles.tableHeader}>
-                    <Text style={[styles.colHeader, styles.colSet]}>SERIE</Text>
-                    <Text style={[styles.colHeader, styles.colPrev]}>ANTERIOR</Text>
-                    <Text style={[styles.colHeader, styles.colInput]}>KG</Text>
-                    <Text style={[styles.colHeader, styles.colInput]}>REPS</Text>
+                    <Text style={[styles.colHeader, styles.colSet]}>
+                      SERIE
+                    </Text>
+                    <Text style={[styles.colHeader, styles.colPrev]}>
+                      ANTERIOR
+                    </Text>
+                    <Text style={[styles.colHeader, styles.colInput]}>
+                      KG
+                    </Text>
+                    <Text style={[styles.colHeader, styles.colInput]}>
+                      REPS
+                    </Text>
                     <View style={styles.colCheck}>
-                      <Ionicons name="checkmark" size={15} color="#88938C" />
+                      <Ionicons
+                        name="checkmark"
+                        size={15}
+                        color="#88938C"
+                      />
                     </View>
                   </View>
 
@@ -336,7 +382,10 @@ export default function ActiveWorkoutScreen({
                   {exercise.sets.map((setItem, index) => (
                     <View
                       key={setItem.id}
-                      style={[styles.setRow, setItem.completed && styles.setRowCompleted]}
+                      style={[
+                        styles.setRow,
+                        setItem.completed && styles.setRowCompleted,
+                      ]}
                     >
                       <View style={styles.colSet}>
                         <View
@@ -356,16 +405,27 @@ export default function ActiveWorkoutScreen({
                         </View>
                       </View>
 
-                      <Text style={[styles.prevText, styles.colPrev]} numberOfLines={1}>
+                      <Text
+                        style={[styles.prevText, styles.colPrev]}
+                        numberOfLines={1}
+                      >
                         {setItem.previous}
                       </Text>
 
                       <View style={styles.colInput}>
                         <TextInput
-                          style={[styles.numInput, setItem.completed && styles.numInputDone]}
+                          style={[
+                            styles.numInput,
+                            setItem.completed && styles.numInputDone,
+                          ]}
                           value={setItem.kg}
                           onChangeText={(val) =>
-                            updateSetField(exercise.id, setItem.id, 'kg', val)
+                            updateSetField(
+                              exercise.id,
+                              setItem.id,
+                              'kg',
+                              val
+                            )
                           }
                           keyboardType="decimal-pad"
                           selectTextOnFocus
@@ -374,10 +434,18 @@ export default function ActiveWorkoutScreen({
 
                       <View style={styles.colInput}>
                         <TextInput
-                          style={[styles.numInput, setItem.completed && styles.numInputDone]}
+                          style={[
+                            styles.numInput,
+                            setItem.completed && styles.numInputDone,
+                          ]}
                           value={setItem.reps}
                           onChangeText={(val) =>
-                            updateSetField(exercise.id, setItem.id, 'reps', val)
+                            updateSetField(
+                              exercise.id,
+                              setItem.id,
+                              'reps',
+                              val
+                            )
                           }
                           keyboardType="numeric"
                           selectTextOnFocus
@@ -385,8 +453,13 @@ export default function ActiveWorkoutScreen({
                       </View>
 
                       <TouchableOpacity
-                        style={[styles.checkBtn, setItem.completed && styles.checkBtnDone]}
-                        onPress={() => toggleSetCompleted(exercise.id, setItem.id)}
+                        style={[
+                          styles.checkBtn,
+                          setItem.completed && styles.checkBtnDone,
+                        ]}
+                        onPress={() =>
+                          toggleSetCompleted(exercise.id, setItem.id)
+                        }
                         accessibilityRole="checkbox"
                         accessibilityState={{ checked: setItem.completed }}
                       >
@@ -399,7 +472,7 @@ export default function ActiveWorkoutScreen({
                     </View>
                   ))}
 
-                  {/* Botón + Agregar Serie */}
+                  {/* Botón agregar serie */}
                   <TouchableOpacity
                     style={styles.addSetBtn}
                     onPress={() => addSetToExercise(exercise.id)}
@@ -411,17 +484,22 @@ export default function ActiveWorkoutScreen({
               ))
             )}
 
-            {/* Botón + Agregar Ejercicio */}
+            {/* Botón agregar ejercicio */}
             <TouchableOpacity
               style={styles.addExerciseBtn}
               onPress={() => setAddExerciseOpen(true)}
             >
-              <Ionicons name="add-circle-outline" size={20} color="#00E676" />
-              <Text style={styles.addExerciseBtnText}>Agregar Ejercicio</Text>
+              <Ionicons
+                name="add-circle-outline"
+                size={20}
+                color="#00E676"
+              />
+              <Text style={styles.addExerciseBtnText}>
+                Agregar Ejercicio
+              </Text>
             </TouchableOpacity>
           </ScrollView>
-
-          {/* Modal para agregar ejercicio al entrenamiento */}
+                    {/* Modal para agregar ejercicio al entrenamiento */}
           <Modal
             visible={addExerciseOpen}
             transparent
@@ -440,15 +518,22 @@ export default function ActiveWorkoutScreen({
                   placeholderTextColor="#77858F"
                 />
 
-                <Text style={styles.quickLabel}>Sugerencias rápidas:</Text>
+                <Text style={styles.quickLabel}>
+                  Sugerencias rápidas:
+                </Text>
+
                 <View style={styles.quickGrid}>
                   {QUICK_EXERCISES.map((item) => (
                     <TouchableOpacity
                       key={item.name}
                       style={styles.quickChip}
-                      onPress={() => handleAddExercise(item.name, item.muscle_group)}
+                      onPress={() =>
+                        handleAddExercise(item.name, item.muscle_group)
+                      }
                     >
-                      <Text style={styles.quickChipText}>+ {item.name}</Text>
+                      <Text style={styles.quickChipText}>
+                        + {item.name}
+                      </Text>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -460,6 +545,7 @@ export default function ActiveWorkoutScreen({
                   >
                     <Text style={styles.cancelText}>Cancelar</Text>
                   </TouchableOpacity>
+
                   <TouchableOpacity
                     style={styles.confirmBtn}
                     onPress={() => handleAddExercise()}
@@ -480,17 +566,25 @@ export default function ActiveWorkoutScreen({
           >
             <View style={styles.modalBackdrop}>
               <View style={styles.modalPanel}>
-                <Text style={styles.modalTitle}>¿Descartar entrenamiento?</Text>
-                <Text style={styles.modalDesc}>
-                  Si sales sin presionar Terminar, el progreso de esta sesión no se guardará.
+                <Text style={styles.modalTitle}>
+                  ¿Descartar entrenamiento?
                 </Text>
+
+                <Text style={styles.modalDesc}>
+                  Si sales sin presionar Terminar, el progreso de esta sesión
+                  no se guardará.
+                </Text>
+
                 <View style={styles.modalActions}>
                   <TouchableOpacity
                     style={styles.cancelBtn}
                     onPress={() => setConfirmDiscard(false)}
                   >
-                    <Text style={styles.cancelText}>Seguir entrenando</Text>
+                    <Text style={styles.cancelText}>
+                      Seguir entrenando
+                    </Text>
                   </TouchableOpacity>
+
                   <TouchableOpacity
                     style={styles.discardBtn}
                     onPress={() => {
@@ -511,8 +605,13 @@ export default function ActiveWorkoutScreen({
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#121212' },
-  container: { flex: 1 },
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#121212',
+  },
+  container: {
+    flex: 1,
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -522,9 +621,23 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#252926',
   },
-  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
-  topTitle: { color: '#FFF', fontSize: 17, fontWeight: '700', flex: 1 },
-  topActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  topTitle: {
+    color: '#FFF',
+    fontSize: 17,
+    fontWeight: '700',
+    flex: 1,
+  },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   timerBadge: {
     width: 34,
     height: 34,
@@ -539,7 +652,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  finishBtnText: { color: '#121212', fontSize: 14, fontWeight: '700' },
+  finishBtnText: {
+    color: '#121212',
+    fontSize: 14,
+    fontWeight: '700',
+  },
   liveStatsBar: {
     flexDirection: 'row',
     paddingHorizontal: 18,
@@ -548,25 +665,58 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#252926',
   },
-  liveStatItem: { flex: 1 },
-  liveStatLabel: { color: '#88938C', fontSize: 11, fontWeight: '600', marginBottom: 2 },
-  liveStatHighlight: { color: '#00E676', fontSize: 16, fontWeight: '700' },
-  liveStatValue: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+  liveStatItem: {
+    flex: 1,
+  },
+  liveStatLabel: {
+    color: '#88938C',
+    fontSize: 11,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  liveStatHighlight: {
+    color: '#00E676',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  liveStatValue: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
   errorBanner: {
     backgroundColor: '#3A1816',
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  errorBannerText: { color: '#FF8A80', fontSize: 12, fontWeight: '600' },
-  scrollArea: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 36 },
+  errorBannerText: {
+    color: '#FF8A80',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  scrollArea: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 36,
+  },
   emptyWorkoutBox: {
     alignItems: 'center',
     paddingVertical: 40,
     gap: 8,
   },
-  emptyWorkoutTitle: { color: '#FFF', fontSize: 16, fontWeight: '700' },
-  emptyWorkoutDesc: { color: '#AAA', fontSize: 13, textAlign: 'center', maxWidth: 260 },
+  emptyWorkoutTitle: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  emptyWorkoutDesc: {
+    color: '#AAA',
+    fontSize: 13,
+    textAlign: 'center',
+    maxWidth: 260,
+  },
   exerciseBlock: {
     backgroundColor: '#1A1D1B',
     borderColor: '#2B302D',
@@ -589,9 +739,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  exerciseName: { color: '#00E676', fontSize: 16, fontWeight: '700' },
-  exerciseMuscle: { color: '#88938C', fontSize: 11, marginTop: 1 },
-  removeExBtn: { padding: 6 },
+  exerciseName: {
+    color: '#00E676',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  exerciseMuscle: {
+    color: '#88938C',
+    fontSize: 11,
+    marginTop: 1,
+  },
+  removeExBtn: {
+    padding: 6,
+  },
   tableHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -600,11 +760,29 @@ const styles = StyleSheet.create({
     borderBottomColor: '#262B28',
     marginBottom: 6,
   },
-  colHeader: { color: '#88938C', fontSize: 10, fontWeight: '700', textAlign: 'center' },
-  colSet: { width: 44, alignItems: 'center', justifyContent: 'center' },
-  colPrev: { flex: 1, textAlign: 'center' },
-  colInput: { width: 68, paddingHorizontal: 4 },
-  colCheck: { width: 38, alignItems: 'center' },
+  colHeader: {
+    color: '#88938C',
+    fontSize: 10,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  colSet: {
+    width: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colPrev: {
+    flex: 1,
+    textAlign: 'center',
+  },
+  colInput: {
+    width: 68,
+    paddingHorizontal: 4,
+  },
+  colCheck: {
+    width: 38,
+    alignItems: 'center',
+  },
   setRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -623,10 +801,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  setNumberBadgeDone: { backgroundColor: '#173326' },
-  setNumberText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
-  setNumberTextDone: { color: '#00E676' },
-  prevText: { color: '#88938C', fontSize: 12 },
+  setNumberBadgeDone: {
+    backgroundColor: '#173326',
+  },
+  setNumberText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  setNumberTextDone: {
+    color: '#00E676',
+  },
+  prevText: {
+    color: '#88938C',
+    fontSize: 12,
+  },
   numInput: {
     backgroundColor: '#121412',
     borderColor: '#343A36',
@@ -638,7 +827,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: 6,
   },
-  numInputDone: {
+    numInputDone: {
     borderColor: '#00E676',
     backgroundColor: '#12221A',
   },
@@ -664,7 +853,11 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     marginTop: 8,
   },
-  addSetBtnText: { color: '#FFF', fontSize: 13, fontWeight: '700' },
+  addSetBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   addExerciseBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -676,7 +869,11 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 12,
   },
-  addExerciseBtnText: { color: '#00E676', fontSize: 14, fontWeight: '700' },
+  addExerciseBtnText: {
+    color: '#00E676',
+    fontSize: 14,
+    fontWeight: '700',
+  },
   modalBackdrop: {
     flex: 1,
     justifyContent: 'center',
@@ -690,8 +887,18 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 20,
   },
-  modalTitle: { color: '#FFF', fontSize: 18, fontWeight: '700', marginBottom: 12 },
-  modalDesc: { color: '#C4CCC7', fontSize: 14, lineHeight: 20, marginBottom: 14 },
+  modalTitle: {
+    color: '#FFF',
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  modalDesc: {
+    color: '#C4CCC7',
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 14,
+  },
   textInput: {
     backgroundColor: '#121412',
     borderColor: '#3A433D',
@@ -703,8 +910,18 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     marginBottom: 12,
   },
-  quickLabel: { color: '#AAA', fontSize: 12, fontWeight: '700', marginBottom: 8 },
-  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
+  quickLabel: {
+    color: '#AAA',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  quickGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 14,
+  },
   quickChip: {
     backgroundColor: '#121412',
     borderColor: '#3A433D',
@@ -713,12 +930,45 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  quickChipText: { color: '#9AE6B4', fontSize: 12, fontWeight: '600' },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
-  cancelBtn: { paddingHorizontal: 14, paddingVertical: 10 },
-  cancelText: { color: '#D2D8D4', fontSize: 14, fontWeight: '600' },
-  confirmBtn: { backgroundColor: '#00E676', borderRadius: 8, paddingHorizontal: 16, paddingVertical: 10 },
-  confirmText: { color: '#121212', fontSize: 14, fontWeight: '700' },
-  discardBtn: { backgroundColor: '#B3261E', borderRadius: 8, paddingHorizontal: 16, paddingVertical: 10 },
-  discardText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+  quickChipText: {
+    color: '#9AE6B4',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+  },
+  cancelBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  cancelText: {
+    color: '#D2D8D4',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  confirmBtn: {
+    backgroundColor: '#00E676',
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  confirmText: {
+    color: '#121212',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  discardBtn: {
+    backgroundColor: '#B3261E',
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  discardText: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
 });

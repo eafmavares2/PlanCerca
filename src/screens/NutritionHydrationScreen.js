@@ -1,6 +1,8 @@
+
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import {
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -12,12 +14,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { supabase } from '../lib/supabase';
+import {
+  crearRegistro,
+  actualizarRegistro,
+  eliminarRegistro,
+} from '../services/api';
 
 const WATER_GOAL_ML = 2500;
 const MEAL_TIMES = ['Desayuno', 'Almuerzo', 'Cena', 'Snack', 'Hidratación'];
 
-export default function NutritionHydrationScreen({ userId, records, onRefresh }) {
+export default function NutritionHydrationScreen({ records, onRefresh }) {
   const [modalMode, setModalMode] = useState(null);
   const [editingRecord, setEditingRecord] = useState(null);
   const [recordToDelete, setRecordToDelete] = useState(null);
@@ -33,23 +39,46 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
   const [saving, setSaving] = useState(false);
 
   // Estadísticas propias del módulo unificado
-  const totalWaterMl = records.reduce((sum, r) => sum + Number(r.water_ml), 0);
-  const totalCalories = records.reduce((sum, r) => sum + Number(r.calories), 0);
-  const totalProtein = records.reduce((sum, r) => sum + Number(r.protein_g), 0);
-  const waterPercent = Math.min(100, Math.round((totalWaterMl / WATER_GOAL_ML) * 100));
+  const totalWaterMl = records.reduce(
+    (sum, r) => sum + Number(r.water_ml || 0),
+    0
+  );
 
+  const totalCalories = records.reduce(
+    (sum, r) => sum + Number(r.calories || 0),
+    0
+  );
+
+  const totalProtein = records.reduce(
+    (sum, r) => sum + Number(r.protein_g || 0),
+    0
+  );
+
+  const waterPercent = Math.min(
+    100,
+    Math.round((totalWaterMl / WATER_GOAL_ML) * 100)
+  );
+
+  // Registrar agua rápidamente mediante el backend
   const quickAddWater = async (ml) => {
-    await supabase.from('nutrition_hydration_records').insert({
-      user_id: userId,
-      entry_type: 'hydration',
-      title: `Vaso de agua (${ml} ml)`,
-      meal_time: 'Hidratación',
-      water_ml: ml,
-      calories: 0,
-      protein_g: 0,
-      notes: 'Registro rápido',
-    });
-    await onRefresh();
+    try {
+      await crearRegistro('nutrition_hydration_records', {
+        entry_type: 'hydration',
+        title: `Vaso de agua (${ml} ml)`,
+        meal_time: 'Hidratación',
+        water_ml: ml,
+        calories: 0,
+        protein_g: 0,
+        notes: 'Registro rápido',
+      });
+
+      await onRefresh();
+    } catch (error) {
+      Alert.alert(
+        'Error',
+        error.message || 'No se pudo registrar el consumo de agua.'
+      );
+    }
   };
 
   const closeModal = () => {
@@ -75,57 +104,94 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
   const openEdit = (item) => {
     setEditingRecord(item);
     setEntryType(item.entry_type || 'nutrition');
-    setTitle(item.title);
+    setTitle(item.title || '');
     setMealTime(item.meal_time || 'Almuerzo');
-    setWaterMl(String(item.water_ml));
-    setCalories(String(item.calories));
-    setProteinG(String(item.protein_g));
+    setWaterMl(String(item.water_ml ?? 0));
+    setCalories(String(item.calories ?? 0));
+    setProteinG(String(item.protein_g ?? 0));
     setNotes(item.notes || '');
     setFormError('');
     setModalMode('form');
   };
 
+  // Crear o actualizar un registro mediante el backend
   const handleSave = async () => {
     const cleanTitle = title.trim();
+
     if (!cleanTitle) {
       setFormError('Escribe el nombre del alimento o bebida.');
       return;
     }
 
-    setSaving(true);
-    const payload = {
-      user_id: userId,
-      entry_type: entryType,
-      title: cleanTitle,
-      meal_time: entryType === 'hydration' ? 'Hidratación' : mealTime,
-      water_ml: parseInt(waterMl, 10) || 0,
-      calories: parseInt(calories, 10) || 0,
-      protein_g: parseFloat(proteinG) || 0,
-      notes: notes.trim(),
-    };
+    const parsedWater = parseInt(waterMl, 10) || 0;
+    const parsedCalories = parseInt(calories, 10) || 0;
+    const parsedProtein = parseFloat(proteinG) || 0;
 
-    const { error } = editingRecord
-      ? await supabase
-          .from('nutrition_hydration_records')
-          .update(payload)
-          .eq('id', editingRecord.id)
-      : await supabase.from('nutrition_hydration_records').insert(payload);
-
-    setSaving(false);
-    if (error) {
-      setFormError('No se pudo guardar el registro.');
+    if (parsedWater < 0 || parsedCalories < 0 || parsedProtein < 0) {
+      setFormError('Los valores no pueden ser negativos.');
       return;
     }
 
-    await onRefresh();
-    closeModal();
+    const payload = {
+      entry_type: entryType,
+      title: cleanTitle,
+      meal_time: entryType === 'hydration' ? 'Hidratación' : mealTime,
+      water_ml: parsedWater,
+      calories: parsedCalories,
+      protein_g: parsedProtein,
+      notes: notes.trim(),
+    };
+
+    try {
+      setSaving(true);
+      setFormError('');
+
+      if (editingRecord) {
+        await actualizarRegistro(
+          'nutrition_hydration_records',
+          editingRecord.id,
+          payload
+        );
+      } else {
+        await crearRegistro(
+          'nutrition_hydration_records',
+          payload
+        );
+      }
+
+      await onRefresh();
+      closeModal();
+    } catch (error) {
+      setFormError(
+        error.message || 'No se pudo guardar el registro.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
+  // Eliminar un registro mediante el backend
   const handleDelete = async () => {
     if (!recordToDelete) return;
-    await supabase.from('nutrition_hydration_records').delete().eq('id', recordToDelete.id);
-    await onRefresh();
-    closeModal();
+
+    try {
+      setSaving(true);
+      setFormError('');
+
+      await eliminarRegistro(
+        'nutrition_hydration_records',
+        recordToDelete.id
+      );
+
+      await onRefresh();
+      closeModal();
+    } catch (error) {
+      setFormError(
+        error.message || 'No se pudo eliminar el registro.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const renderItem = ({ item }) => {
@@ -138,30 +204,46 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
             <Text style={[styles.typeBadge, isWater && styles.waterBadge]}>
               {isWater ? 'Hidratación' : item.meal_time}
             </Text>
+
             {Number(item.water_ml) > 0 ? (
-              <Text style={styles.metricBadge}>{item.water_ml} ml</Text>
+              <Text style={styles.metricBadge}>
+                {item.water_ml} ml
+              </Text>
             ) : null}
+
             {Number(item.calories) > 0 ? (
-              <Text style={styles.metricBadge}>{item.calories} kcal</Text>
+              <Text style={styles.metricBadge}>
+                {item.calories} kcal
+              </Text>
             ) : null}
           </View>
+
           <Text style={styles.recordTitle}>{item.title}</Text>
+
           {!isWater ? (
             <Text style={styles.recordMetrics}>
               {item.calories} kcal · {item.protein_g} g proteína
             </Text>
           ) : null}
-          {item.notes ? <Text style={styles.recordNotes}>{item.notes}</Text> : null}
+
+          {item.notes ? (
+            <Text style={styles.recordNotes}>{item.notes}</Text>
+          ) : null}
         </View>
 
         <View style={styles.actions}>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => openEdit(item)}>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => openEdit(item)}
+          >
             <Ionicons name="create-outline" size={19} color="#B8C7D2" />
           </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.iconBtn}
             onPress={() => {
               setRecordToDelete(item);
+              setFormError('');
               setModalMode('delete');
             }}
           >
@@ -177,8 +259,11 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
       <View style={styles.headerRow}>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Nutrición y Agua</Text>
-          <Text style={styles.subtitle}>Comidas, macros e hidratación diaria.</Text>
+          <Text style={styles.subtitle}>
+            Comidas, macros e hidratación diaria.
+          </Text>
         </View>
+
         <TouchableOpacity style={styles.addBtn} onPress={openCreate}>
           <Ionicons name="add" size={20} color="#121212" />
           <Text style={styles.addBtnText}>Registrar</Text>
@@ -191,18 +276,31 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
           <Text style={styles.waterTitle}>
             Agua acumulada: {totalWaterMl} / {WATER_GOAL_ML} ml ({waterPercent}%)
           </Text>
+
           <View style={styles.quickWaterRow}>
-            <TouchableOpacity style={styles.quickWaterBtn} onPress={() => quickAddWater(250)}>
+            <TouchableOpacity
+              style={styles.quickWaterBtn}
+              onPress={() => quickAddWater(250)}
+            >
               <Text style={styles.quickWaterText}>+250 ml</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.quickWaterBtn} onPress={() => quickAddWater(500)}>
+
+            <TouchableOpacity
+              style={styles.quickWaterBtn}
+              onPress={() => quickAddWater(500)}
+            >
               <Text style={styles.quickWaterText}>+500 ml</Text>
             </TouchableOpacity>
           </View>
         </View>
 
         <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${waterPercent}%` }]} />
+          <View
+            style={[
+              styles.progressFill,
+              { width: `${waterPercent}%` },
+            ]}
+          />
         </View>
 
         <View style={styles.macroRow}>
@@ -210,14 +308,22 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
             <Text style={styles.statValue}>{totalCalories} kcal</Text>
             <Text style={styles.statLabel}>Calorías</Text>
           </View>
+
           <View style={styles.statDivider} />
+
           <View style={styles.statBox}>
-            <Text style={styles.statValue}>{totalProtein.toFixed(1)} g</Text>
+            <Text style={styles.statValue}>
+              {totalProtein.toFixed(1)} g
+            </Text>
             <Text style={styles.statLabel}>Proteínas</Text>
           </View>
+
           <View style={styles.statDivider} />
+
           <View style={styles.statBox}>
-            <Text style={styles.statValue}>{(totalWaterMl / 1000).toFixed(2)} L</Text>
+            <Text style={styles.statValue}>
+              {(totalWaterMl / 1000).toFixed(2)} L
+            </Text>
             <Text style={styles.statLabel}>Hidratación</Text>
           </View>
         </View>
@@ -225,7 +331,7 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
 
       <FlatList
         data={records}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(item) => String(item.id)}
         renderItem={renderItem}
         contentContainerStyle={{ paddingBottom: 16, flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
@@ -233,12 +339,19 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
           <View style={styles.emptyBox}>
             <Ionicons name="nutrition-outline" size={30} color="#77858F" />
             <Text style={styles.emptyTitle}>Sin registros hoy</Text>
-            <Text style={styles.emptyDesc}>Usa +250 ml o agrega tu primera comida.</Text>
+            <Text style={styles.emptyDesc}>
+              Usa +250 ml o agrega tu primera comida.
+            </Text>
           </View>
         }
       />
 
-      <Modal visible={modalMode !== null} transparent animationType="slide" onRequestClose={closeModal}>
+      <Modal
+        visible={modalMode !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={closeModal}
+      >
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -246,14 +359,35 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
           <View style={styles.backdrop}>
             {modalMode === 'delete' ? (
               <View style={styles.panel}>
-                <Text style={styles.modalTitle}>Eliminar registro</Text>
-                <Text style={styles.modalDesc}>¿Quieres eliminar “{recordToDelete?.title}”?</Text>
+                <Text style={styles.modalTitle}>
+                  Eliminar registro
+                </Text>
+
+                <Text style={styles.modalDesc}>
+                  ¿Quieres eliminar “{recordToDelete?.title}”?
+                </Text>
+
+                {formError ? (
+                  <Text style={styles.errorText}>{formError}</Text>
+                ) : null}
+
                 <View style={styles.modalActions}>
-                  <TouchableOpacity style={styles.cancelBtn} onPress={closeModal}>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={closeModal}
+                    disabled={saving}
+                  >
                     <Text style={styles.cancelText}>Cancelar</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
-                    <Text style={styles.deleteText}>Eliminar</Text>
+
+                  <TouchableOpacity
+                    style={styles.deleteBtn}
+                    onPress={handleDelete}
+                    disabled={saving}
+                  >
+                    <Text style={styles.deleteText}>
+                      {saving ? 'Eliminando...' : 'Eliminar'}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -265,20 +399,33 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
                   </Text>
 
                   <Text style={styles.label}>Tipo de registro</Text>
+
                   <View style={styles.chipRow}>
                     <TouchableOpacity
-                      style={[styles.chip, entryType === 'nutrition' && styles.chipActive]}
+                      style={[
+                        styles.chip,
+                        entryType === 'nutrition' && styles.chipActive,
+                      ]}
                       onPress={() => {
                         setEntryType('nutrition');
                         setWaterMl('0');
                       }}
                     >
-                      <Text style={[styles.chipText, entryType === 'nutrition' && styles.chipTextActive]}>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          entryType === 'nutrition' && styles.chipTextActive,
+                        ]}
+                      >
                         Comida / Nutrición
                       </Text>
                     </TouchableOpacity>
+
                     <TouchableOpacity
-                      style={[styles.chip, entryType === 'hydration' && styles.chipActive]}
+                      style={[
+                        styles.chip,
+                        entryType === 'hydration' && styles.chipActive,
+                      ]}
                       onPress={() => {
                         setEntryType('hydration');
                         setWaterMl('500');
@@ -286,15 +433,23 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
                         setProteinG('0');
                       }}
                     >
-                      <Text style={[styles.chipText, entryType === 'hydration' && styles.chipTextActive]}>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          entryType === 'hydration' && styles.chipTextActive,
+                        ]}
+                      >
                         Bebida / Agua
                       </Text>
                     </TouchableOpacity>
                   </View>
 
                   <Text style={styles.label}>
-                    {entryType === 'hydration' ? 'Bebida' : 'Alimento o comida'}
+                    {entryType === 'hydration'
+                      ? 'Bebida'
+                      : 'Alimento o comida'}
                   </Text>
+
                   <TextInput
                     style={styles.input}
                     value={title}
@@ -310,14 +465,25 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
                   {entryType === 'nutrition' ? (
                     <>
                       <Text style={styles.label}>Momento del día</Text>
+
                       <View style={styles.chipRow}>
-                        {MEAL_TIMES.filter((m) => m !== 'Hidratación').map((m) => (
+                        {MEAL_TIMES.filter(
+                          (m) => m !== 'Hidratación'
+                        ).map((m) => (
                           <TouchableOpacity
                             key={m}
-                            style={[styles.chip, mealTime === m && styles.chipActive]}
+                            style={[
+                              styles.chip,
+                              mealTime === m && styles.chipActive,
+                            ]}
                             onPress={() => setMealTime(m)}
                           >
-                            <Text style={[styles.chipText, mealTime === m && styles.chipTextActive]}>
+                            <Text
+                              style={[
+                                styles.chipText,
+                                mealTime === m && styles.chipTextActive,
+                              ]}
+                            >
                               {m}
                             </Text>
                           </TouchableOpacity>
@@ -336,6 +502,7 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
                         keyboardType="numeric"
                       />
                     </View>
+
                     <View style={{ flex: 1 }}>
                       <Text style={styles.label}>Calorías</Text>
                       <TextInput
@@ -345,6 +512,7 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
                         keyboardType="numeric"
                       />
                     </View>
+
                     <View style={{ flex: 1 }}>
                       <Text style={styles.label}>Proteína (g)</Text>
                       <TextInput
@@ -357,6 +525,7 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
                   </View>
 
                   <Text style={styles.label}>Notas (opcional)</Text>
+
                   <TextInput
                     style={styles.input}
                     value={notes}
@@ -365,14 +534,27 @@ export default function NutritionHydrationScreen({ userId, records, onRefresh })
                     placeholderTextColor="#77858F"
                   />
 
-                  {formError ? <Text style={styles.errorText}>{formError}</Text> : null}
+                  {formError ? (
+                    <Text style={styles.errorText}>{formError}</Text>
+                  ) : null}
 
                   <View style={styles.modalActions}>
-                    <TouchableOpacity style={styles.cancelBtn} onPress={closeModal}>
+                    <TouchableOpacity
+                      style={styles.cancelBtn}
+                      onPress={closeModal}
+                      disabled={saving}
+                    >
                       <Text style={styles.cancelText}>Cancelar</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={saving}>
-                      <Text style={styles.saveText}>{saving ? 'Guardando...' : 'Guardar'}</Text>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={handleSave}
+                      disabled={saving}
+                    >
+                      <Text style={styles.saveText}>
+                        {saving ? 'Guardando...' : 'Guardar'}
+                      </Text>
                     </TouchableOpacity>
                   </View>
                 </ScrollView>
@@ -509,14 +691,15 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     marginBottom: 12,
   },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
+  chipRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   chip: {
+    flex: 1,
+    alignItems: 'center',
     backgroundColor: '#121412',
     borderColor: '#3A433D',
     borderWidth: 1,
     borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 8,
   },
   chipActive: { backgroundColor: '#173326', borderColor: '#00E676' },
   chipText: { color: '#AAA', fontSize: 12, fontWeight: '600' },

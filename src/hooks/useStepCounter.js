@@ -1,19 +1,24 @@
+
 import { Accelerometer, Pedometer } from 'expo-sensors';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, PermissionsAndroid, Platform } from 'react-native';
-import { supabase } from '../lib/supabase';
+import {
+  obtenerRegistros,
+  crearRegistro,
+  actualizarRegistro,
+} from '../services/api';
 
 const DEFAULT_STEP_GOAL = 8000;
-const CONFIRMATION_STEPS = 4; // Pasos rítmicos necesarios para confirmar caminata
-const MIN_STEP_INTERVAL_MS = 350; // Máximo ~2.8 pasos/seg (filtra sacudidas rápidas)
-const MAX_STEP_INTERVAL_MS = 1300; // Mínimo ~0.75 pasos/seg (filtra golpes aislados)
+const CONFIRMATION_STEPS = 4;
+const MIN_STEP_INTERVAL_MS = 350;
+const MAX_STEP_INTERVAL_MS = 1300;
 
 const getTodayDateString = () => new Date().toISOString().split('T')[0];
 
 export function useStepCounter(userId) {
   const [steps, setSteps] = useState(0);
   const [goal, setGoal] = useState(DEFAULT_STEP_GOAL);
-  const [sensorMode, setSensorMode] = useState('checking'); // 'checking' | 'hardware' | 'accelerometer' | 'manual'
+  const [sensorMode, setSensorMode] = useState('checking');
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [sensorError, setSensorError] = useState('');
 
@@ -24,10 +29,13 @@ export function useStepCounter(userId) {
   const syncTimeoutRef = useRef(null);
   const hardwareConfirmedRef = useRef(false);
   const accelStartedRef = useRef(false);
+  const savedRecordIdRef = useRef(null);
 
-  const scheduleSyncToSupabase = useCallback(
+  // Guardar los pasos diarios mediante el backend Flask.
+  const scheduleSyncToBackend = useCallback(
     (nextSteps) => {
       latestStepsRef.current = nextSteps;
+
       if (!userId) return;
 
       if (syncTimeoutRef.current) {
@@ -35,17 +43,36 @@ export function useStepCounter(userId) {
       }
 
       syncTimeoutRef.current = setTimeout(async () => {
-        const today = getTodayDateString();
-        await supabase.from('daily_step_logs').upsert(
-          {
-            user_id: userId,
+        try {
+          const today = getTodayDateString();
+
+          const recordData = {
             step_date: today,
             steps: latestStepsRef.current,
             goal: goalRef.current,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'user_id,step_date' }
-        );
+          };
+
+          if (savedRecordIdRef.current) {
+            await actualizarRegistro(
+              'daily_step_logs',
+              savedRecordIdRef.current,
+              recordData
+            );
+          } else {
+            const response = await crearRegistro(
+              'daily_step_logs',
+              recordData
+            );
+
+            const newRecord = response?.data;
+
+            if (newRecord?.id) {
+              savedRecordIdRef.current = newRecord.id;
+            }
+          }
+        } catch (error) {
+          console.error('Error sincronizando pasos:', error.message);
+        }
       }, 3000);
     },
     [userId]
@@ -57,20 +84,29 @@ export function useStepCounter(userId) {
     let fallbackTimer = null;
     let isMounted = true;
 
-    // 1. Cargar pasos acumulados hoy en Supabase
+    // Cargar los pasos guardados del día desde Flask.
     const loadSavedSteps = async () => {
+      if (!userId) return;
+
       try {
-        const today = getTodayDateString();
-        const { data: savedLog } = await supabase
-          .from('daily_step_logs')
-          .select('steps, goal')
-          .eq('step_date', today)
-          .maybeSingle();
+        const response = await obtenerRegistros('daily_step_logs');
 
         if (!isMounted) return;
+
+        const records = response?.data ?? [];
+        const today = getTodayDateString();
+
+        const savedLog = records.find(
+          (record) => record.step_date === today
+        );
+
         const savedSteps = savedLog?.steps ?? 0;
+
+        savedRecordIdRef.current = savedLog?.id ?? null;
         baseStepsRef.current = savedSteps;
+
         const mergedTotal = savedSteps + sessionStepsRef.current;
+
         latestStepsRef.current = mergedTotal;
         setSteps(mergedTotal);
 
@@ -78,8 +114,8 @@ export function useStepCounter(userId) {
           goalRef.current = savedLog.goal;
           setGoal(savedLog.goal);
         }
-      } catch {
-        // Ignorar si no hay registro previo
+      } catch (error) {
+        console.error('Error cargando pasos:', error.message);
       }
     };
 
@@ -87,14 +123,15 @@ export function useStepCounter(userId) {
 
     if (Platform.OS === 'web') {
       setSensorMode('manual');
+
       return () => {
         isMounted = false;
       };
     }
 
-    // 2. Acelerómetro con filtro de onda (pico-valle) y confirmación de cadencia
+    // Acelerómetro con filtro de onda y confirmación de cadencia.
     try {
-      Accelerometer.setUpdateInterval(40); // 25 lecturas por segundo
+      Accelerometer.setUpdateInterval(40);
 
       let gravity = 1.0;
       let smoothedSignal = 0;
@@ -110,26 +147,31 @@ export function useStepCounter(userId) {
 
         if (!accelStartedRef.current) {
           accelStartedRef.current = true;
-          setSensorMode((prev) => (prev === 'hardware' ? 'hardware' : 'accelerometer'));
+
+          setSensorMode((prev) =>
+            prev === 'hardware' ? 'hardware' : 'accelerometer'
+          );
         }
 
         if (hardwareConfirmedRef.current) return;
 
-        // Magnitud total y eliminación de gravedad + suavizado de vibraciones
         const magnitude = Math.sqrt(x * x + y * y + z * z);
+
         gravity = gravity * 0.92 + magnitude * 0.08;
+
         const rawDynamic = magnitude - gravity;
         smoothedSignal = smoothedSignal * 0.6 + rawDynamic * 0.4;
 
-        // Fase 1: Detectar el pico positivo de la pisada
+        // Detectar el pico positivo.
         if (smoothedSignal > 0.2) {
           inPeakPhase = true;
+
           if (smoothedSignal > currentPeak) {
             currentPeak = smoothedSignal;
           }
         }
 
-        // Fase 2: Detectar el valle posterior al paso para cerrar el ciclo
+        // Detectar el valle posterior al paso.
         if (inPeakPhase && smoothedSignal < -0.08) {
           if (smoothedSignal < currentValley) {
             currentValley = smoothedSignal;
@@ -139,49 +181,56 @@ export function useStepCounter(userId) {
           const now = Date.now();
           const elapsed = now - lastCandidateTime;
 
-          // Validar que la onda tenga fuerza de paso real (> 0.30G) y no sea una sacudida rápida
           if (waveAmplitude > 0.3 && elapsed >= MIN_STEP_INTERVAL_MS) {
             if (elapsed <= MAX_STEP_INTERVAL_MS) {
               consecutiveCandidates += 1;
             } else {
-              // Primer posible paso tras estar quieto (se guarda en buffer sin sumar aún)
               consecutiveCandidates = 1;
             }
 
             lastCandidateTime = now;
 
-            // Solo sumar cuando se confirma caminata continua (4 pasos rítmicos)
             if (consecutiveCandidates === CONFIRMATION_STEPS) {
               sessionStepsRef.current += CONFIRMATION_STEPS;
-              const total = baseStepsRef.current + sessionStepsRef.current;
+
+              const total =
+                baseStepsRef.current + sessionStepsRef.current;
+
               setSteps(total);
-              scheduleSyncToSupabase(total);
+              scheduleSyncToBackend(total);
             } else if (consecutiveCandidates > CONFIRMATION_STEPS) {
               sessionStepsRef.current += 1;
-              const total = baseStepsRef.current + sessionStepsRef.current;
+
+              const total =
+                baseStepsRef.current + sessionStepsRef.current;
+
               setSteps(total);
-              scheduleSyncToSupabase(total);
+              scheduleSyncToBackend(total);
             }
           }
 
-          // Reiniciar ciclo de onda para el siguiente paso
+          // Reiniciar el ciclo.
           inPeakPhase = false;
           currentPeak = 0;
           currentValley = 0;
         }
       });
     } catch (err) {
-      setSensorError(err?.message || 'No se pudo iniciar el acelerómetro.');
+      setSensorError(
+        err?.message || 'No se pudo iniciar el acelerómetro.'
+      );
     }
 
-    // 3. Intentar conectar el Podómetro por hardware en paralelo
+    // Intentar conectar el podómetro por hardware.
     const initHardwarePedometer = async () => {
       try {
         let granted = false;
+
         if (Platform.OS === 'android' && Platform.Version >= 29) {
           const res = await PermissionsAndroid.request(
             PermissionsAndroid.PERMISSIONS.ACTIVITY_RECOGNITION
           );
+
           granted = res === PermissionsAndroid.RESULTS.GRANTED;
         } else {
           const { status } = await Pedometer.requestPermissionsAsync();
@@ -189,58 +238,83 @@ export function useStepCounter(userId) {
         }
 
         if (!isMounted) return;
+
         setPermissionDenied(!granted);
+
         if (!granted) return;
 
         const available = await Pedometer.isAvailableAsync();
+
         if (!available || !isMounted) return;
 
         pedometerSub = Pedometer.watchStepCount((result) => {
           if (result.steps > 0 && isMounted) {
             hardwareConfirmedRef.current = true;
             sessionStepsRef.current = result.steps;
+
             setSensorMode('hardware');
-            const total = baseStepsRef.current + sessionStepsRef.current;
+
+            const total =
+              baseStepsRef.current + sessionStepsRef.current;
+
             setSteps(total);
-            scheduleSyncToSupabase(total);
+            scheduleSyncToBackend(total);
           }
         });
       } catch {
-        // Respaldo activo con el acelerómetro filtrado
+        // El acelerómetro permanece como respaldo.
       }
     };
 
     initHardwarePedometer();
 
     fallbackTimer = setTimeout(() => {
-      if (isMounted && !accelStartedRef.current && !hardwareConfirmedRef.current) {
+      if (
+        isMounted &&
+        !accelStartedRef.current &&
+        !hardwareConfirmedRef.current
+      ) {
         setSensorMode('manual');
       }
     }, 2500);
 
     return () => {
       isMounted = false;
+
       if (pedometerSub) pedometerSub.remove();
       if (accelSub) accelSub.remove();
       if (fallbackTimer) clearTimeout(fallbackTimer);
-      if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
-    };
-  }, [userId, scheduleSyncToSupabase]);
 
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+      }
+    };
+  }, [userId, scheduleSyncToBackend]);
+
+  // Agregar pasos manualmente.
   const addManualSteps = (amount) => {
-    baseStepsRef.current = Math.max(0, baseStepsRef.current + amount);
+    baseStepsRef.current = Math.max(
+      0,
+      baseStepsRef.current + amount
+    );
+
     const total = baseStepsRef.current + sessionStepsRef.current;
+
     setSteps(total);
-    scheduleSyncToSupabase(total);
+    scheduleSyncToBackend(total);
   };
 
+  // Abrir configuración del dispositivo.
   const openDeviceSettings = () => {
     Linking.openSettings();
   };
 
   const distanceKm = Number((steps * 0.00075).toFixed(2));
   const caloriesBurned = Math.round(steps * 0.04);
-  const progressPercent = Math.min(100, Math.round((steps / goal) * 100));
+  const progressPercent = Math.min(
+    100,
+    Math.round((steps / goal) * 100)
+  );
 
   return {
     steps,
@@ -249,7 +323,8 @@ export function useStepCounter(userId) {
     caloriesBurned,
     progressPercent,
     sensorMode,
-    sensorAvailable: sensorMode === 'hardware' || sensorMode === 'accelerometer',
+    sensorAvailable:
+      sensorMode === 'hardware' || sensorMode === 'accelerometer',
     permissionDenied,
     sensorError,
     addManualSteps,

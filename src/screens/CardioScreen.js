@@ -1,3 +1,4 @@
+
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import {
@@ -13,11 +14,15 @@ import {
   View,
 } from 'react-native';
 import { PedometerCard } from '../components/PedometerCard';
-import { supabase } from '../lib/supabase';
+import {
+  crearRegistro,
+  actualizarRegistro,
+  eliminarRegistro,
+} from '../services/api';
 
 const INTENSITIES = ['Baja', 'Media', 'Alta'];
 
-export default function CardioScreen({ userId, records, onRefresh, pedometer }) {
+export default function CardioScreen({ records, onRefresh, pedometer }) {
   const [modalMode, setModalMode] = useState(null);
   const [editingRecord, setEditingRecord] = useState(null);
   const [recordToDelete, setRecordToDelete] = useState(null);
@@ -32,9 +37,20 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
   const [saving, setSaving] = useState(false);
 
   // Estadísticas propias de Cardio
-  const totalMinutes = records.reduce((sum, r) => sum + Number(r.duration_min), 0);
-  const totalDistance = records.reduce((sum, r) => sum + Number(r.distance_km), 0);
-  const totalCalories = records.reduce((sum, r) => sum + Number(r.calories), 0);
+  const totalMinutes = records.reduce(
+    (sum, r) => sum + Number(r.duration_min || 0),
+    0
+  );
+
+  const totalDistance = records.reduce(
+    (sum, r) => sum + Number(r.distance_km || 0),
+    0
+  );
+
+  const totalCalories = records.reduce(
+    (sum, r) => sum + Number(r.calories || 0),
+    0
+  );
 
   const closeModal = () => {
     setModalMode(null);
@@ -57,16 +73,17 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
 
   const openEdit = (item) => {
     setEditingRecord(item);
-    setActivityName(item.activity_name);
-    setDurationMin(String(item.duration_min));
-    setDistanceKm(String(item.distance_km));
-    setCalories(String(item.calories));
+    setActivityName(item.activity_name || '');
+    setDurationMin(String(item.duration_min ?? 30));
+    setDistanceKm(String(item.distance_km ?? 0));
+    setCalories(String(item.calories ?? 0));
     setIntensity(item.intensity || 'Media');
     setNotes(item.notes || '');
     setFormError('');
     setModalMode('form');
   };
 
+  // Crear o actualizar una sesión mediante el backend
   const handleSave = async () => {
     const cleanName = activityName.trim();
     const parsedMin = parseInt(durationMin, 10) || 0;
@@ -78,9 +95,12 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
       return;
     }
 
-    setSaving(true);
+    if (parsedMin <= 0 || parsedKm < 0 || parsedKcal < 0) {
+      setFormError('Ingresa valores válidos para la sesión.');
+      return;
+    }
+
     const payload = {
-      user_id: userId,
       activity_name: cleanName,
       duration_min: parsedMin,
       distance_km: parsedKm,
@@ -89,49 +109,90 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
       notes: notes.trim(),
     };
 
-    const { error } = editingRecord
-      ? await supabase.from('cardio_records').update(payload).eq('id', editingRecord.id)
-      : await supabase.from('cardio_records').insert(payload);
+    try {
+      setSaving(true);
+      setFormError('');
 
-    setSaving(false);
-    if (error) {
-      setFormError('No se pudo guardar la sesión de cardio.');
-      return;
+      if (editingRecord) {
+        await actualizarRegistro(
+          'cardio_records',
+          editingRecord.id,
+          payload
+        );
+      } else {
+        await crearRegistro('cardio_records', payload);
+      }
+
+      await onRefresh();
+      closeModal();
+    } catch (error) {
+      setFormError(
+        error.message || 'No se pudo guardar la sesión de cardio.'
+      );
+    } finally {
+      setSaving(false);
     }
-
-    await onRefresh();
-    closeModal();
   };
 
+  // Eliminar una sesión mediante el backend
   const handleDelete = async () => {
     if (!recordToDelete) return;
-    await supabase.from('cardio_records').delete().eq('id', recordToDelete.id);
-    await onRefresh();
-    closeModal();
+
+    try {
+      setSaving(true);
+      setFormError('');
+
+      await eliminarRegistro('cardio_records', recordToDelete.id);
+
+      await onRefresh();
+      closeModal();
+    } catch (error) {
+      setFormError(
+        error.message || 'No se pudo eliminar la sesión de cardio.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const renderItem = ({ item }) => (
     <View style={styles.recordCard}>
       <View style={styles.recordCopy}>
         <View style={styles.badgeRow}>
-          <Text style={styles.intensityBadge}>Intensidad {item.intensity}</Text>
-          <Text style={styles.kcalBadge}>{item.calories} kcal</Text>
+          <Text style={styles.intensityBadge}>
+            Intensidad {item.intensity}
+          </Text>
+          <Text style={styles.kcalBadge}>
+            {item.calories} kcal
+          </Text>
         </View>
-        <Text style={styles.recordTitle}>{item.activity_name}</Text>
+
+        <Text style={styles.recordTitle}>
+          {item.activity_name}
+        </Text>
+
         <Text style={styles.recordMetrics}>
           {item.duration_min} min · {item.distance_km} km
         </Text>
-        {item.notes ? <Text style={styles.recordNotes}>{item.notes}</Text> : null}
+
+        {item.notes ? (
+          <Text style={styles.recordNotes}>{item.notes}</Text>
+        ) : null}
       </View>
 
       <View style={styles.actions}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => openEdit(item)}>
+        <TouchableOpacity
+          style={styles.iconBtn}
+          onPress={() => openEdit(item)}
+        >
           <Ionicons name="create-outline" size={19} color="#B8C7D2" />
         </TouchableOpacity>
+
         <TouchableOpacity
           style={styles.iconBtn}
           onPress={() => {
             setRecordToDelete(item);
+            setFormError('');
             setModalMode('delete');
           }}
         >
@@ -146,8 +207,11 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
       <View style={styles.headerRow}>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Cardio y Pasos</Text>
-          <Text style={styles.subtitle}>Podómetro y sesiones cardiovasculares.</Text>
+          <Text style={styles.subtitle}>
+            Podómetro y sesiones cardiovasculares.
+          </Text>
         </View>
+
         <TouchableOpacity style={styles.addBtn} onPress={openCreate}>
           <Ionicons name="add" size={20} color="#121212" />
           <Text style={styles.addBtnText}>Sesión</Text>
@@ -156,7 +220,7 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
 
       <FlatList
         data={records}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(item) => String(item.id)}
         renderItem={renderItem}
         contentContainerStyle={{ paddingBottom: 16, flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
@@ -169,17 +233,27 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
 
             <View style={styles.statsCard}>
               <View style={styles.statBox}>
-                <Text style={styles.statValue}>{totalMinutes} min</Text>
+                <Text style={styles.statValue}>
+                  {totalMinutes} min
+                </Text>
                 <Text style={styles.statLabel}>Tiempo total</Text>
               </View>
+
               <View style={styles.statDivider} />
+
               <View style={styles.statBox}>
-                <Text style={styles.statValue}>{totalDistance.toFixed(1)} km</Text>
+                <Text style={styles.statValue}>
+                  {totalDistance.toFixed(1)} km
+                </Text>
                 <Text style={styles.statLabel}>Distancia</Text>
               </View>
+
               <View style={styles.statDivider} />
+
               <View style={styles.statBox}>
-                <Text style={styles.statValue}>{totalCalories}</Text>
+                <Text style={styles.statValue}>
+                  {totalCalories}
+                </Text>
                 <Text style={styles.statLabel}>Kcal cardio</Text>
               </View>
             </View>
@@ -188,13 +262,22 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
         ListEmptyComponent={
           <View style={styles.emptyBox}>
             <Ionicons name="pulse-outline" size={30} color="#77858F" />
-            <Text style={styles.emptyTitle}>Sin sesiones de cardio</Text>
-            <Text style={styles.emptyDesc}>Agrega tu primera carrera, caminata o ciclismo.</Text>
+            <Text style={styles.emptyTitle}>
+              Sin sesiones de cardio
+            </Text>
+            <Text style={styles.emptyDesc}>
+              Agrega tu primera carrera, caminata o ciclismo.
+            </Text>
           </View>
         }
       />
 
-      <Modal visible={modalMode !== null} transparent animationType="slide" onRequestClose={closeModal}>
+      <Modal
+        visible={modalMode !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={closeModal}
+      >
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -202,16 +285,35 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
           <View style={styles.backdrop}>
             {modalMode === 'delete' ? (
               <View style={styles.panel}>
-                <Text style={styles.modalTitle}>Eliminar sesión</Text>
+                <Text style={styles.modalTitle}>
+                  Eliminar sesión
+                </Text>
+
                 <Text style={styles.modalDesc}>
                   ¿Quieres eliminar “{recordToDelete?.activity_name}”?
                 </Text>
+
+                {formError ? (
+                  <Text style={styles.errorText}>{formError}</Text>
+                ) : null}
+
                 <View style={styles.modalActions}>
-                  <TouchableOpacity style={styles.cancelBtn} onPress={closeModal}>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={closeModal}
+                    disabled={saving}
+                  >
                     <Text style={styles.cancelText}>Cancelar</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
-                    <Text style={styles.deleteText}>Eliminar</Text>
+
+                  <TouchableOpacity
+                    style={styles.deleteBtn}
+                    onPress={handleDelete}
+                    disabled={saving}
+                  >
+                    <Text style={styles.deleteText}>
+                      {saving ? 'Eliminando...' : 'Eliminar'}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -219,7 +321,9 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
               <View style={styles.panel}>
                 <ScrollView keyboardShouldPersistTaps="handled">
                   <Text style={styles.modalTitle}>
-                    {editingRecord ? 'Editar sesión cardio' : 'Nueva sesión cardio'}
+                    {editingRecord
+                      ? 'Editar sesión cardio'
+                      : 'Nueva sesión cardio'}
                   </Text>
 
                   <Text style={styles.label}>Actividad</Text>
@@ -236,10 +340,18 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
                     {INTENSITIES.map((item) => (
                       <TouchableOpacity
                         key={item}
-                        style={[styles.chip, intensity === item && styles.chipActive]}
+                        style={[
+                          styles.chip,
+                          intensity === item && styles.chipActive,
+                        ]}
                         onPress={() => setIntensity(item)}
                       >
-                        <Text style={[styles.chipText, intensity === item && styles.chipTextActive]}>
+                        <Text
+                          style={[
+                            styles.chipText,
+                            intensity === item && styles.chipTextActive,
+                          ]}
+                        >
                           {item}
                         </Text>
                       </TouchableOpacity>
@@ -256,6 +368,7 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
                         keyboardType="numeric"
                       />
                     </View>
+
                     <View style={{ flex: 1 }}>
                       <Text style={styles.label}>Km</Text>
                       <TextInput
@@ -265,6 +378,7 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
                         keyboardType="decimal-pad"
                       />
                     </View>
+
                     <View style={{ flex: 1 }}>
                       <Text style={styles.label}>Kcal</Text>
                       <TextInput
@@ -276,7 +390,10 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
                     </View>
                   </View>
 
-                  <Text style={styles.label}>Notas (opcional)</Text>
+                  <Text style={styles.label}>
+                    Notas (opcional)
+                  </Text>
+
                   <TextInput
                     style={styles.input}
                     value={notes}
@@ -285,14 +402,27 @@ export default function CardioScreen({ userId, records, onRefresh, pedometer }) 
                     placeholderTextColor="#77858F"
                   />
 
-                  {formError ? <Text style={styles.errorText}>{formError}</Text> : null}
+                  {formError ? (
+                    <Text style={styles.errorText}>{formError}</Text>
+                  ) : null}
 
                   <View style={styles.modalActions}>
-                    <TouchableOpacity style={styles.cancelBtn} onPress={closeModal}>
+                    <TouchableOpacity
+                      style={styles.cancelBtn}
+                      onPress={closeModal}
+                      disabled={saving}
+                    >
                       <Text style={styles.cancelText}>Cancelar</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={saving}>
-                      <Text style={styles.saveText}>{saving ? 'Guardando...' : 'Guardar'}</Text>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={handleSave}
+                      disabled={saving}
+                    >
+                      <Text style={styles.saveText}>
+                        {saving ? 'Guardando...' : 'Guardar'}
+                      </Text>
                     </TouchableOpacity>
                   </View>
                 </ScrollView>

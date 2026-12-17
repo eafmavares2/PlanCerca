@@ -10,9 +10,11 @@ import {
   getStoredSession,
   saveSession,
   setOnUnauthorized,
+  updateStoredUser,
 } from './services/api';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
+import ProfileScreen from './screens/ProfileScreen';
 import RegisterScreen from './screens/RegisterScreen';
 
 const Stack = createNativeStackNavigator();
@@ -58,6 +60,18 @@ export default function App() {
     setSession(nextSession);
   }, []);
 
+  const handleUserUpdated = useCallback(async (partialUser) => {
+    try {
+      const merged = await updateStoredUser({
+        ...partialUser,
+        ...(partialUser?.name ? { user_metadata: { full_name: partialUser.name } } : {}),
+      });
+      setSession((prev) => (prev ? { ...prev, user: merged } : prev));
+    } catch (error) {
+      console.error('Error al actualizar usuario local:', error);
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
 
@@ -93,11 +107,23 @@ export default function App() {
           <StatusBar style="light" />
           <Stack.Navigator screenOptions={{ headerShown: false }}>
             {session ? (
-              <Stack.Screen name="Home">
-                {(props) => (
-                  <HomeScreen {...props} session={session} onLogout={handleLogout} />
-                )}
-              </Stack.Screen>
+              <>
+                <Stack.Screen name="Home">
+                  {(props) => (
+                    <HomeScreen {...props} session={session} onLogout={handleLogout} />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen name="Profile">
+                  {(props) => (
+                    <ProfileScreen
+                      {...props}
+                      session={session}
+                      onLogout={handleLogout}
+                      onUserUpdated={handleUserUpdated}
+                    />
+                  )}
+                </Stack.Screen>
+              </>
             ) : (
               <>
                 <Stack.Screen name="Login">

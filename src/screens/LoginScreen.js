@@ -82,10 +82,10 @@ export default function LoginScreen({ navigation, onLoginSuccess }) {
         >
           <View style={styles.formContainer}>
             <View style={styles.logoContainer}>
-              <Text style={styles.logo}>PC</Text>
+              <Text style={styles.logo}>FY</Text>
             </View>
 
-            <Text style={styles.title}>PlanCerca</Text>
+            <Text style={styles.title}>FitYav</Text>
             <Text style={styles.subtitle}>Tu progreso comienza aquí</Text>
 
             <View style={styles.form}>

@@ -1,6 +1,6 @@
-# PlanCerca
+# FitYav
 
-PlanCerca es un prototipo móvil para organizar una rutina personal de bienestar con módulos de fuerza, nutrición, hidratación y cardio. La definición del producto aún debe ser validada por el equipo antes de entregar.
+FitYav es un prototipo móvil para organizar una rutina personal de bienestar con módulos de fuerza, nutrición, hidratación y cardio. La definición del producto aún debe ser validada por el equipo antes de entregar.
 
 ## Ejecutar
 

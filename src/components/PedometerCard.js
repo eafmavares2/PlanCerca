@@ -34,7 +34,7 @@ export function PedometerCard({
       <View style={styles.topRow}>
         <View style={styles.titleGroup}>
           <View style={styles.iconBox}>
-            <Ionicons name="footsteps-outline" size={20} color="#00E676" />
+            <Ionicons name="footsteps-outline" size={20} color="#d700e6" />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Podómetro diario</Text>

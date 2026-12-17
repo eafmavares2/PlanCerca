@@ -1,21 +1,21 @@
 {
   "expo": {
-    "name": "PlanCerca",
-    "slug": "PlanCerca",
+    "name": "FitYav",
+    "slug": "fityav",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "plancerca",
+    "scheme": "fityav",
     "userInterfaceStyle": "dark",
     "ios": {
-      "bundleIdentifier": "com.plancerca.app",
+      "bundleIdentifier": "com.fityav.app",
       "icon": "./assets/expo.icon",
       "infoPlist": {
-        "NSMotionUsageDescription": "PlanCerca necesita acceso al sensor de movimiento para contar tus pasos diarios."
+        "NSMotionUsageDescription": "FitYav necesita acceso al sensor de movimiento para contar tus pasos diarios."
       }
     },
     "android": {
-      "package": "com.plancerca.app",
+      "package": "com.fityav.app",
       "adaptiveIcon": {
         "backgroundColor": "#121212",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -49,11 +49,19 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "PlanCerca necesita tu ubicación para trazar tus caminatas, carreras y recorridos en bicicleta.",
-          "locationAlwaysAndWhenInUsePermission": "PlanCerca necesita acceso a tu ubicación en segundo plano para registrar tus caminatas y recorridos en bicicleta automáticamente en el Diario.",
+          "locationWhenInUsePermission": "FitYav necesita tu ubicación para trazar tus caminatas, carreras y recorridos en bicicleta.",
+          "locationAlwaysAndWhenInUsePermission": "FitYav necesita acceso a tu ubicación en segundo plano para registrar tus caminatas y recorridos en bicicleta automáticamente en el Diario.",
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "FitYav necesita acceso a tus fotos para que puedas elegir una foto de perfil.",
+          "cameraPermission": "FitYav necesita acceso a la cámara para que puedas tomar tu foto de perfil.",
+          "microphonePermission": false
         }
       ]
     ],

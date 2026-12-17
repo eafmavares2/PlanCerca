@@ -1,4 +1,4 @@
-# PlanCerca: definición del producto y mapa de pantallas
+# FitYav: definición del producto y mapa de pantallas
 
 **Documento de trabajo para Entregable 1, secciones B1 y B2**  
 **Asignatura:** Programación Móvil (DS4AC1-313) · Tercer semestre  
@@ -18,7 +18,7 @@ Persona adulta que realiza actividad física recreativa y busca una guía sencil
 
 ## 3. Propuesta y alcance del MVP
 
-PlanCerca presenta un panel de bienestar con secciones cortas y accesibles desde una barra inferior o mediante gestos horizontales.
+FitYav presenta un panel de bienestar con secciones cortas y accesibles desde una barra inferior o mediante gestos horizontales.
 
 Incluido en el prototipo:
 
@@ -64,7 +64,7 @@ Las secciones del panel son vistas internas de `HomeScreen`; Acceso, Registro e 
 ```text
 +----------------------------------+
 |                                  |
-|            PlanCerca             |
+|            FitYav             |
 |      Tu plan de bienestar        |
 |                                  |
 |  [ Correo electrónico         ]  |
@@ -80,7 +80,7 @@ Las secciones del panel son vistas internas de `HomeScreen`; Acceso, Registro e 
 
 ```text
 +----------------------------------+
-|         Únete a PlanCerca        |
+|         Únete a FitYav        |
 |                                  |
 |  [ Nombre completo           ]  |
 |  [ Correo electrónico         ]  |

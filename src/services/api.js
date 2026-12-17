@@ -3,9 +3,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const API_URL = (process.env.EXPO_PUBLIC_API_URL || '').trim().replace(/\/+$/, '');
 const REQUEST_TIMEOUT_MS = 12000;
 
-export const TOKEN_KEY = 'plancerca_token';
-export const REFRESH_TOKEN_KEY = 'plancerca_refresh_token';
-export const USER_KEY = 'plancerca_user';
+export const TOKEN_KEY = 'fityav_token';
+export const REFRESH_TOKEN_KEY = 'fityav_refresh_token';
+export const USER_KEY = 'fityav_user';
 
 let onUnauthorizedHandler = null;
 let refreshPromise = null;
@@ -46,6 +46,32 @@ export const saveSession = async ({ access_token, refresh_token = null, user }) 
   await persistSessionInternal({ access_token, refresh_token, user });
 };
 
+export const updateStoredUser = async (partialUser = {}) => {
+  const raw = await AsyncStorage.getItem(USER_KEY);
+  let current = {};
+  if (raw) {
+    try {
+      current = JSON.parse(raw) || {};
+    } catch {
+      current = {};
+    }
+  }
+  const nextUser = {
+    ...current,
+    ...partialUser,
+    ...(current.user_metadata || partialUser.user_metadata
+      ? {
+          user_metadata: {
+            ...(current.user_metadata || {}),
+            ...(partialUser.user_metadata || {}),
+          },
+        }
+      : {}),
+  };
+  await AsyncStorage.setItem(USER_KEY, JSON.stringify(nextUser));
+  return nextUser;
+};
+
 export const getStoredSession = async () => {
   const values = await AsyncStorage.multiGet([TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY]);
   const map = Object.fromEntries(values);
@@ -73,9 +99,9 @@ export const clearSession = async () => {
   await AsyncStorage.multiRemove([TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY]);
 };
 
-const fetchWithTimeout = async (url, options = {}) => {
+const fetchWithTimeout = async (url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) => {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     return await fetch(url, { ...options, signal: controller.signal });
@@ -176,10 +202,15 @@ const refreshAccessToken = async () => {
 
 export const apiRequest = async (endpoint, method = 'GET', data = null, options = {}) => {
   ensureApiUrl();
-  const { skipAuth = false, _isRetry = false } = options;
+  const {
+    skipAuth = false,
+    _isRetry = false,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  } = options;
   const requestVersion = sessionVersion;
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
 
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = isFormData ? {} : { 'Content-Type': 'application/json' };
   if (!skipAuth) {
     const token = await AsyncStorage.getItem(TOKEN_KEY);
     if (!token || requestVersion !== sessionVersion) {
@@ -188,11 +219,17 @@ export const apiRequest = async (endpoint, method = 'GET', data = null, options 
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetchWithTimeout(`${API_URL}${endpoint}`, {
-    method,
-    headers,
-    ...(data !== null ? { body: JSON.stringify(data) } : {}),
-  });
+  const response = await fetchWithTimeout(
+    `${API_URL}${endpoint}`,
+    {
+      method,
+      headers,
+      ...(data !== null
+        ? { body: isFormData ? data : JSON.stringify(data) }
+        : {}),
+    },
+    timeoutMs
+  );
 
   if (response.status === 401 && !skipAuth && !_isRetry) {
     if (requestVersion !== sessionVersion || !activeSessionFlag) {
@@ -248,5 +285,63 @@ export const actualizarRegistro = (tabla, id, datos) =>
 
 export const eliminarRegistro = (tabla, id) =>
   apiRequest(`/records/${tabla}/${id}`, 'DELETE');
+
+export const obtenerPerfil = () => apiRequest('/profile');
+
+export const actualizarPerfil = (datos) => apiRequest('/profile', 'PUT', datos);
+
+export const obtenerMedidas = (limit = 30) =>
+  apiRequest(`/profile/measurements?limit=${encodeURIComponent(limit)}`);
+
+export const crearMedida = (datos) => apiRequest('/profile/measurements', 'POST', datos);
+
+export const eliminarMedida = (id) =>
+  apiRequest(`/profile/measurements/${encodeURIComponent(id)}`, 'DELETE');
+
+export const subirAvatar = async (asset) => {
+  const formData = new FormData();
+  const isDataUri = typeof asset.uri === 'string' && asset.uri.startsWith('data:');
+  const isBlobUri = typeof asset.uri === 'string' && asset.uri.startsWith('blob:');
+  const uriTail =
+    asset.uri && !isDataUri ? asset.uri.split('?')[0].split('/').pop() : '';
+  const rawName = asset.fileName || uriTail || 'avatar.jpg';
+  const lower = rawName.toLowerCase();
+
+  let mimeType = asset.mimeType || asset.file?.type || '';
+  if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+    if (lower.endsWith('.png')) mimeType = 'image/png';
+    else if (lower.endsWith('.webp')) mimeType = 'image/webp';
+    else mimeType = 'image/jpeg';
+  }
+
+  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+  const fileName = lower.match(/\.(jpe?g|png|webp)$/) ? rawName : `avatar.${ext}`;
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    if (asset.file) {
+      formData.append('avatar', asset.file, fileName);
+    } else if (isBlobUri || isDataUri) {
+      const blob = await (await fetch(asset.uri)).blob();
+      formData.append('avatar', blob, fileName);
+    } else {
+      formData.append('avatar', {
+        uri: asset.uri,
+        name: fileName,
+        type: mimeType,
+      });
+    }
+  } else {
+    formData.append('avatar', {
+      uri: asset.uri,
+      name: fileName,
+      type: mimeType,
+    });
+  }
+
+  return apiRequest('/profile/avatar', 'POST', formData, { timeoutMs: 25000 });
+};
+
+export const eliminarAvatar = () => apiRequest('/profile/avatar', 'DELETE');
 
 export default apiRequest;

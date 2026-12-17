@@ -4,6 +4,39 @@ export const DEFAULT_GOALS = {
   activeMinutes: 45,
 };
 
+export const GOAL_LIMITS = {
+  steps: { min: 1000, max: 100000 },
+  waterMl: { min: 500, max: 15000 },
+  activeMinutes: { min: 5, max: 480 },
+};
+
+export const resolveGoals = (profile) => {
+  const steps = Number(profile?.daily_step_goal);
+  const waterMl = Number(profile?.daily_water_goal_ml);
+  const activeMinutes = Number(profile?.daily_active_minutes_goal);
+
+  return {
+    steps:
+      Number.isFinite(steps) &&
+      steps >= GOAL_LIMITS.steps.min &&
+      steps <= GOAL_LIMITS.steps.max
+        ? Math.round(steps)
+        : DEFAULT_GOALS.steps,
+    waterMl:
+      Number.isFinite(waterMl) &&
+      waterMl >= GOAL_LIMITS.waterMl.min &&
+      waterMl <= GOAL_LIMITS.waterMl.max
+        ? Math.round(waterMl)
+        : DEFAULT_GOALS.waterMl,
+    activeMinutes:
+      Number.isFinite(activeMinutes) &&
+      activeMinutes >= GOAL_LIMITS.activeMinutes.min &&
+      activeMinutes <= GOAL_LIMITS.activeMinutes.max
+        ? Math.round(activeMinutes)
+        : DEFAULT_GOALS.activeMinutes,
+  };
+};
+
 export const HOME_TABS = [
   { id: 'home', label: 'Inicio', shortLabel: 'Inicio', icon: 'grid-outline' },
   { id: 'strength', label: 'Fuerza', shortLabel: 'Fuerza', icon: 'barbell-outline' },

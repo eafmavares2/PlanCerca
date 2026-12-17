@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Image,
   PanResponder,
   StyleSheet,
   Text,
@@ -11,9 +13,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { DEFAULT_GOALS, HOME_TABS, SECTION_DETAILS } from '../data/fitness-sections';
+import {
+  DEFAULT_GOALS,
+  HOME_TABS,
+  SECTION_DETAILS,
+  resolveGoals,
+} from '../data/fitness-sections';
 import { useStepCounter } from '../hooks/useStepCounter';
-import { obtenerDashboard } from '../services/api';
+import { obtenerDashboard, obtenerPerfil } from '../services/api';
 import { getLocalDateString } from '../utils/format';
 
 import CardioScreen from './CardioScreen';
@@ -28,17 +35,12 @@ const SECTIONS = HOME_TABS.filter((tab) => tab.id !== 'home').map((tab) => ({
 }));
 
 const getInitials = (name) => {
-  const parts = String(name || 'PC').trim().split(/\s+/).filter(Boolean);
-  return parts.slice(0, 2).map((p) => p[0].toUpperCase()).join('') || 'PC';
+  const parts = String(name || 'FY').trim().split(/\s+/).filter(Boolean);
+  return parts.slice(0, 2).map((p) => p[0].toUpperCase()).join('') || 'FY';
 };
 
-export default function HomeScreen({ session, onLogout }) {
+export default function HomeScreen({ navigation, session, onLogout }) {
   const userId = session?.user?.id;
-  const userName =
-    session?.user?.user_metadata?.full_name ||
-    session?.user?.name ||
-    session?.user?.email?.split('@')[0] ||
-    'deportista';
 
   const [selectedTabId, setSelectedTabId] = useState('home');
   const [today, setToday] = useState(() => getLocalDateString());
@@ -46,6 +48,11 @@ export default function HomeScreen({ session, onLogout }) {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [refreshError, setRefreshError] = useState('');
+
+  const [profileDisplayName, setProfileDisplayName] = useState('');
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState(undefined);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [dailyGoals, setDailyGoals] = useState(() => ({ ...DEFAULT_GOALS }));
 
   const [strengthRoutines, setStrengthRoutines] = useState([]);
   const [strengthWorkouts, setStrengthWorkouts] = useState([]);
@@ -58,9 +65,43 @@ export default function HomeScreen({ session, onLogout }) {
   const selectedTabRef = useRef(selectedTabId);
   const pedometer = useStepCounter(userId, initialStepLog);
 
+  const userName =
+    profileDisplayName ||
+    session?.user?.name ||
+    session?.user?.user_metadata?.full_name ||
+    session?.user?.email?.split('@')[0] ||
+    'deportista';
+
+  const avatarUrl =
+    profileAvatarUrl !== undefined
+      ? profileAvatarUrl
+      : session?.user?.avatar_url || null;
+
   useEffect(() => {
     selectedTabRef.current = selectedTabId;
   }, [selectedTabId]);
+
+  useEffect(() => {
+    if (session?.user?.avatar_url !== undefined) {
+      setAvatarFailed(false);
+      setProfileAvatarUrl(session.user.avatar_url ?? null);
+    }
+  }, [session?.user?.avatar_url]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
+
+  const applyProfilePayload = useCallback((profileData) => {
+    const profileObj = profileData?.profile;
+    if (!profileObj) return;
+    setDailyGoals(resolveGoals(profileObj));
+    if (profileObj.full_name) {
+      setProfileDisplayName(profileObj.full_name);
+    }
+    setAvatarFailed(false);
+    setProfileAvatarUrl(profileObj.avatar_url ?? null);
+  }, []);
 
   const loadAllModules = useCallback(
     async ({ silent = hasLoadedOnceRef.current } = {}) => {
@@ -79,8 +120,16 @@ export default function HomeScreen({ session, onLogout }) {
         }
 
         const currentDate = getLocalDateString();
-        const response = await obtenerDashboard(currentDate);
-        const payload = response?.data || {};
+        const [dashResult, profileResult] = await Promise.allSettled([
+          obtenerDashboard(currentDate),
+          obtenerPerfil(),
+        ]);
+
+        if (dashResult.status === 'rejected') {
+          throw dashResult.reason;
+        }
+
+        const payload = dashResult.value?.data || {};
 
         setToday(currentDate);
         lastLoadedDateRef.current = currentDate;
@@ -90,11 +139,15 @@ export default function HomeScreen({ session, onLogout }) {
         setWellnessRecords(payload.nutrition_hydration_records ?? []);
         setInitialStepLog(payload.daily_step_log ?? null);
 
+        if (profileResult.status === 'fulfilled') {
+          applyProfilePayload(profileResult.value?.data);
+        }
+
         hasLoadedOnceRef.current = true;
         setLoadError('');
       } catch (error) {
         const msg =
-          error.message ||
+          error?.message ||
           'No se pudieron cargar tus registros. Verifica la conexión con el servidor.';
         if (!silent) {
           setLoadError(msg);
@@ -105,14 +158,36 @@ export default function HomeScreen({ session, onLogout }) {
         if (!silent) setInitialLoading(false);
       }
     },
-    [userId]
+    [userId, applyProfilePayload]
   );
 
   useEffect(() => {
     hasLoadedOnceRef.current = false;
     setInitialStepLog(undefined);
+    setDailyGoals({ ...DEFAULT_GOALS });
+    setProfileDisplayName('');
+    setProfileAvatarUrl(undefined);
+    setAvatarFailed(false);
     loadAllModules({ silent: false });
   }, [loadAllModules]);
+
+  // Al regresar de Mi perfil, sincroniza metas diarias, nombre y foto sin recargar todo el dashboard.
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasLoadedOnceRef.current || !userId) return;
+      let active = true;
+      obtenerPerfil()
+        .then((profileRes) => {
+          if (active) applyProfilePayload(profileRes?.data);
+        })
+        .catch(() => {
+          // Conserva los valores en memoria si falla el refresco silencioso.
+        });
+      return () => {
+        active = false;
+      };
+    }, [userId, applyProfilePayload])
+  );
 
   // Refrescar automáticamente si cruza la medianoche mientras la app vuelve de segundo plano.
   useEffect(() => {
@@ -127,6 +202,11 @@ export default function HomeScreen({ session, onLogout }) {
     });
     return () => subscription.remove();
   }, [loadAllModules]);
+
+  const effectivePedometer = useMemo(
+    () => (pedometer ? { ...pedometer, goal: dailyGoals.steps } : pedometer),
+    [pedometer, dailyGoals.steps]
+  );
 
   const activeTab = HOME_TABS.find((tab) => tab.id === selectedTabId) ?? HOME_TABS[0];
 
@@ -210,14 +290,14 @@ export default function HomeScreen({ session, onLogout }) {
             refreshing={refreshing}
             onPullRefresh={handlePullRefresh}
             today={today}
-            pedometer={pedometer}
+            pedometer={effectivePedometer}
           />
         );
       case 'diary':
         return (
           <DiarioScreen
-            todaySteps={pedometer.steps}
-            stepGoal={pedometer.goal}
+            todaySteps={effectivePedometer.steps}
+            stepGoal={dailyGoals.steps}
           />
         );
       case 'nutrition_hydration':
@@ -228,7 +308,7 @@ export default function HomeScreen({ session, onLogout }) {
             refreshing={refreshing}
             onPullRefresh={handlePullRefresh}
             today={today}
-            waterGoal={DEFAULT_GOALS.waterMl}
+            waterGoal={dailyGoals.waterMl}
           />
         );
       default:
@@ -238,10 +318,10 @@ export default function HomeScreen({ session, onLogout }) {
             strengthWorkouts={strengthWorkouts}
             cardioRecords={cardioRecords}
             wellnessRecords={wellnessRecords}
-            pedometer={pedometer}
+            pedometer={effectivePedometer}
             today={today}
-            waterGoal={DEFAULT_GOALS.waterMl}
-            activeGoal={DEFAULT_GOALS.activeMinutes}
+            waterGoal={dailyGoals.waterMl}
+            activeGoal={dailyGoals.activeMinutes}
             refreshing={refreshing}
             onPullRefresh={handlePullRefresh}
             onSelectSection={setSelectedTabId}
@@ -254,9 +334,28 @@ export default function HomeScreen({ session, onLogout }) {
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.container}>
         <View style={styles.header}>
-          <View style={styles.userInfo}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{getInitials(userName)}</Text>
+          <TouchableOpacity
+            style={styles.userInfo}
+            onPress={() => navigation?.navigate('Profile')}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Abrir perfil de usuario"
+          >
+            <View style={styles.avatarWrapper}>
+              <View style={styles.avatar}>
+                {avatarUrl && !avatarFailed ? (
+                  <Image
+                    source={{ uri: avatarUrl }}
+                    style={styles.avatarImage}
+                    onError={() => setAvatarFailed(true)}
+                  />
+                ) : (
+                  <Text style={styles.avatarText}>{getInitials(userName)}</Text>
+                )}
+              </View>
+              <View style={styles.avatarBadge}>
+                <Ionicons name="person" size={9} color="#121212" />
+              </View>
             </View>
             <View style={styles.greetingGroup}>
               <Text style={styles.greeting} numberOfLines={1}>
@@ -264,11 +363,11 @@ export default function HomeScreen({ session, onLogout }) {
               </Text>
               <Text style={styles.subGreeting}>
                 {selectedTabId === 'home'
-                  ? 'Resumen de hoy y podómetro'
+                  ? 'Resumen de hoy · Toca para tu perfil'
                   : 'Estadísticas y registros'}
               </Text>
             </View>
-          </View>
+          </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.logoutButton}
@@ -325,6 +424,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: 20, paddingTop: 12 },
   header: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
   userInfo: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
+  avatarWrapper: { position: 'relative' },
   avatar: {
     width: 44,
     height: 44,
@@ -332,6 +432,21 @@ const styles = StyleSheet.create({
     backgroundColor: '#173326',
     borderWidth: 1,
     borderColor: '#00E676',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImage: { width: '100%', height: '100%' },
+  avatarBadge: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#00E676',
+    borderWidth: 1.5,
+    borderColor: '#121212',
     alignItems: 'center',
     justifyContent: 'center',
   },

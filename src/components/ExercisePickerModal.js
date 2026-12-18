@@ -1,35 +1,56 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  FlatList,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { getExerciseAnimation } from '../data/exercise-animations';
 import { EXERCISES_CATALOG, MUSCLE_GROUPS } from '../data/exercises-catalog';
+import { COLORS, RADIUS } from '../theme/theme';
 import { normalizeExerciseName } from '../utils/strengthStats';
 import { ExerciseAnimation } from './ExerciseAnimation';
 
-export function ExercisePreviewOverlay({
+function PreviewCard({
   exercise,
   onClose,
   onSelect,
   onPrev,
   onNext,
+  showBackLabel = false,
 }) {
   const [playing, setPlaying] = useState(true);
   const [slowMo, setSlowMo] = useState(false);
+
+  useEffect(() => {
+    setPlaying(true);
+    setSlowMo(false);
+  }, [exercise?.name]);
 
   if (!exercise) return null;
   const info = getExerciseAnimation(exercise.name, exercise.muscle_group);
 
   return (
-    <View style={styles.previewBackdrop}>
-      <View style={styles.previewPanel}>
+    <View style={styles.previewPanel}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.previewScrollContent}
+      >
         <View style={styles.previewHeader}>
+          {showBackLabel ? (
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={onClose}
+              accessibilityLabel="Volver a la lista"
+            >
+              <Ionicons name="arrow-back" size={20} color={COLORS.text} />
+            </TouchableOpacity>
+          ) : null}
           <View style={{ flex: 1 }}>
             <Text style={styles.previewTitle} numberOfLines={2}>
               {exercise.name}
@@ -39,7 +60,7 @@ export function ExercisePreviewOverlay({
             </Text>
           </View>
           <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-            <Ionicons name="close" size={22} color="#D5DDD8" />
+            <Ionicons name="close" size={22} color={COLORS.textSecondary} />
           </TouchableOpacity>
         </View>
 
@@ -47,8 +68,8 @@ export function ExercisePreviewOverlay({
           <ExerciseAnimation
             name={exercise.name}
             muscleGroup={exercise.muscle_group}
-            width={286}
-            height={208}
+            width={280}
+            height={200}
             playing={playing}
             speed={slowMo ? 0.5 : 1}
             showGuide
@@ -58,7 +79,7 @@ export function ExercisePreviewOverlay({
         <View style={styles.controlsRow}>
           {onPrev ? (
             <TouchableOpacity style={styles.navIconBtn} onPress={onPrev}>
-              <Ionicons name="chevron-back" size={18} color="#FFF" />
+              <Ionicons name="chevron-back" size={18} color={COLORS.text} />
             </TouchableOpacity>
           ) : null}
 
@@ -66,8 +87,14 @@ export function ExercisePreviewOverlay({
             style={styles.controlBtn}
             onPress={() => setPlaying((prev) => !prev)}
           >
-            <Ionicons name={playing ? 'pause' : 'play'} size={15} color="#121212" />
-            <Text style={styles.controlBtnText}>{playing ? 'Pausar' : 'Reproducir'}</Text>
+            <Ionicons
+              name={playing ? 'pause' : 'play'}
+              size={15}
+              color={COLORS.textInverse}
+            />
+            <Text style={styles.controlBtnText}>
+              {playing ? 'Pausar' : 'Reproducir'}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -81,7 +108,7 @@ export function ExercisePreviewOverlay({
 
           {onNext ? (
             <TouchableOpacity style={styles.navIconBtn} onPress={onNext}>
-              <Ionicons name="chevron-forward" size={18} color="#FFF" />
+              <Ionicons name="chevron-forward" size={18} color={COLORS.text} />
             </TouchableOpacity>
           ) : null}
         </View>
@@ -112,7 +139,7 @@ export function ExercisePreviewOverlay({
               style={styles.addFromPreviewBtn}
               onPress={() => onSelect(exercise)}
             >
-              <Ionicons name="add-circle" size={18} color="#121212" />
+              <Ionicons name="add-circle" size={18} color={COLORS.textInverse} />
               <Text style={styles.addFromPreviewText}>Elegir ejercicio</Text>
             </TouchableOpacity>
           ) : (
@@ -121,8 +148,38 @@ export function ExercisePreviewOverlay({
             </TouchableOpacity>
           )}
         </View>
-      </View>
+      </ScrollView>
     </View>
+  );
+}
+
+export function ExercisePreviewOverlay({
+  exercise,
+  onClose,
+  onSelect,
+  onPrev,
+  onNext,
+}) {
+  if (!exercise) return null;
+
+  return (
+    <Modal
+      visible={Boolean(exercise)}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View style={styles.modalBackdrop}>
+        <PreviewCard
+          exercise={exercise}
+          onClose={onClose}
+          onSelect={onSelect}
+          onPrev={onPrev}
+          onNext={onNext}
+        />
+      </View>
+    </Modal>
   );
 }
 
@@ -186,254 +243,297 @@ export function ExercisePickerOverlay({
     previewIndex !== null && filtered[previewIndex] ? filtered[previewIndex] : null;
 
   return (
-    <View style={styles.overlay}>
-      <View style={styles.panel}>
-        <View style={styles.header}>
-          <Text style={styles.title}>{title}</Text>
-          <TouchableOpacity style={styles.closeBtn} onPress={handleClose}>
-            <Ionicons name="close" size={22} color="#D5DDD8" />
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.searchBox}>
-          <Ionicons name="search" size={17} color="#88938C" />
-          <TextInput
-            style={styles.searchInput}
-            value={search}
-            onChangeText={(val) => {
-              setSearch(val);
-              setPreviewIndex(null);
-            }}
-            placeholder="Buscar ejercicio o equipo..."
-            placeholderTextColor="#77858F"
-            autoCorrect={false}
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={() => {
+        if (previewExercise) {
+          setPreviewIndex(null);
+        } else {
+          handleClose();
+        }
+      }}
+    >
+      <View style={styles.modalBackdrop}>
+        {previewExercise ? (
+          <PreviewCard
+            exercise={previewExercise}
+            showBackLabel
+            onClose={() => setPreviewIndex(null)}
+            onSelect={handlePick}
+            onPrev={
+              filtered.length > 1
+                ? () =>
+                    setPreviewIndex((i) => (i - 1 + filtered.length) % filtered.length)
+                : null
+            }
+            onNext={
+              filtered.length > 1
+                ? () => setPreviewIndex((i) => (i + 1) % filtered.length)
+                : null
+            }
           />
-          {search.length > 0 ? (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <Ionicons name="close-circle" size={17} color="#77858F" />
-            </TouchableOpacity>
-          ) : null}
-        </View>
+        ) : (
+          <View style={styles.panel}>
+            <View style={styles.header}>
+              <Text style={styles.title}>{title}</Text>
+              <TouchableOpacity style={styles.closeBtn} onPress={handleClose}>
+                <Ionicons name="close" size={22} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.chipsScroll}
-          contentContainerStyle={styles.chipsRow}
-        >
-          {MUSCLE_GROUPS.map((m) => {
-            const active = muscleFilter === m;
-            return (
-              <TouchableOpacity
-                key={m}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => {
-                  setMuscleFilter(m);
+            <View style={styles.searchBox}>
+              <Ionicons name="search" size={17} color={COLORS.textMuted} />
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={(val) => {
+                  setSearch(val);
                   setPreviewIndex(null);
                 }}
-              >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>{m}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        <ScrollView
-          style={styles.list}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {trimmed.length > 0 && !exactExists ? (
-            <TouchableOpacity
-              style={styles.customBtn}
-              onPress={() =>
-                handlePick({
-                  name: trimmed,
-                  muscle_group: muscleFilter === 'Todos' ? 'General' : muscleFilter,
-                  equipment: 'Personalizado',
-                })
-              }
-            >
-              <Ionicons name="add-circle" size={20} color="#00E676" />
-              <Text style={styles.customBtnText}>Crear “{trimmed}”</Text>
-            </TouchableOpacity>
-          ) : null}
-
-          {filtered.length === 0 ? (
-            <View style={styles.empty}>
-              <Text style={styles.emptyText}>
-                Sin resultados en el catálogo. Escribe un nombre arriba para crearlo.
-              </Text>
+                placeholder="Buscar ejercicio o equipo..."
+                placeholderTextColor={COLORS.textMuted}
+                autoCorrect={false}
+              />
+              {search.length > 0 ? (
+                <TouchableOpacity onPress={() => setSearch('')}>
+                  <Ionicons name="close-circle" size={17} color={COLORS.textMuted} />
+                </TouchableOpacity>
+              ) : null}
             </View>
-          ) : (
-            filtered.map((item, idx) => {
-              const isRecent = recentSet.has(normalizeExerciseName(item.name));
-              return (
-                <View key={item.name} style={styles.row}>
-                  <TouchableOpacity
-                    onPress={() => setPreviewIndex(idx)}
-                    accessibilityLabel={`Ver animación de ${item.name}`}
-                  >
-                    <ExerciseAnimation
-                      name={item.name}
-                      muscleGroup={item.muscle_group}
-                      width={68}
-                      height={50}
-                      playing={false}
-                      poseOverride={0.85}
-                      showGuide={false}
-                    />
-                  </TouchableOpacity>
 
-                  <TouchableOpacity style={styles.rowInfo} onPress={() => handlePick(item)}>
-                    <Text style={styles.rowName}>{item.name}</Text>
-                    <Text style={styles.rowMeta}>
-                      {item.muscle_group} · {item.equipment}
-                      {isRecent ? ' · Reciente' : ''}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.chipsScroll}
+              contentContainerStyle={styles.chipsRow}
+            >
+              {MUSCLE_GROUPS.map((m) => {
+                const active = muscleFilter === m;
+                return (
+                  <TouchableOpacity
+                    key={m}
+                    style={[styles.chip, active && styles.chipActive]}
+                    onPress={() => {
+                      setMuscleFilter(m);
+                      setPreviewIndex(null);
+                    }}
+                  >
+                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                      {m}
                     </Text>
                   </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
 
-                  <TouchableOpacity
-                    style={styles.previewBtn}
-                    onPress={() => setPreviewIndex(idx)}
-                    accessibilityLabel="Ver animación y técnica"
-                  >
-                    <Ionicons name="play-circle-outline" size={22} color="#38BDF8" />
-                  </TouchableOpacity>
+            {trimmed.length > 0 && !exactExists ? (
+              <TouchableOpacity
+                style={styles.customBtn}
+                onPress={() =>
+                  handlePick({
+                    name: trimmed,
+                    muscle_group: muscleFilter === 'Todos' ? 'General' : muscleFilter,
+                    equipment: 'Personalizado',
+                  })
+                }
+              >
+                <Ionicons name="add-circle" size={20} color={COLORS.accent} />
+                <Text style={styles.customBtnText}>Crear “{trimmed}”</Text>
+              </TouchableOpacity>
+            ) : null}
 
-                  <TouchableOpacity
-                    style={styles.pickBtn}
-                    onPress={() => handlePick(item)}
-                    accessibilityLabel={`Agregar ${item.name}`}
-                  >
-                    <Ionicons name="add" size={20} color="#00E676" />
-                  </TouchableOpacity>
+            <FlatList
+              data={filtered}
+              keyExtractor={(item) => item.name}
+              style={styles.list}
+              contentContainerStyle={styles.listContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              ListEmptyComponent={
+                <View style={styles.empty}>
+                  <Text style={styles.emptyText}>
+                    Sin resultados en el catálogo. Escribe un nombre arriba para crearlo.
+                  </Text>
                 </View>
-              );
-            })
-          )}
-        </ScrollView>
-      </View>
+              }
+              renderItem={({ item, index }) => {
+                const isRecent = recentSet.has(normalizeExerciseName(item.name));
+                return (
+                  <View style={styles.row}>
+                    <TouchableOpacity
+                      onPress={() => setPreviewIndex(index)}
+                      accessibilityLabel={`Ver animación de ${item.name}`}
+                    >
+                      <ExerciseAnimation
+                        name={item.name}
+                        muscleGroup={item.muscle_group}
+                        width={68}
+                        height={50}
+                        playing={false}
+                        poseOverride={0.85}
+                        showGuide={false}
+                      />
+                    </TouchableOpacity>
 
-      <ExercisePreviewOverlay
-        exercise={previewExercise}
-        onClose={() => setPreviewIndex(null)}
-        onSelect={handlePick}
-        onPrev={
-          filtered.length > 1
-            ? () => setPreviewIndex((i) => (i - 1 + filtered.length) % filtered.length)
-            : null
-        }
-        onNext={
-          filtered.length > 1
-            ? () => setPreviewIndex((i) => (i + 1) % filtered.length)
-            : null
-        }
-      />
-    </View>
+                    <TouchableOpacity
+                      style={styles.rowInfo}
+                      onPress={() => handlePick(item)}
+                    >
+                      <Text style={styles.rowName}>{item.name}</Text>
+                      <Text style={styles.rowMeta}>
+                        {item.muscle_group} · {item.equipment}
+                        {isRecent ? ' · Reciente' : ''}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.previewBtn}
+                      onPress={() => setPreviewIndex(index)}
+                      accessibilityLabel="Ver animación y técnica"
+                    >
+                      <Ionicons
+                        name="play-circle-outline"
+                        size={22}
+                        color={COLORS.blue}
+                      />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.pickBtn}
+                      onPress={() => handlePick(item)}
+                      accessibilityLabel={`Agregar ${item.name}`}
+                    >
+                      <Ionicons name="add" size={20} color={COLORS.accent} />
+                    </TouchableOpacity>
+                  </View>
+                );
+              }}
+            />
+          </View>
+        )}
+      </View>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.82)',
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: COLORS.backdrop,
     justifyContent: 'center',
+    alignItems: 'center',
     padding: 16,
-    zIndex: 50,
   },
   panel: {
-    backgroundColor: '#181B19',
-    borderColor: '#343A36',
+    width: '100%',
+    maxHeight: '85%',
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.borderStrong,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: RADIUS.lg,
     padding: 16,
-    maxHeight: '88%',
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 12,
+    flexShrink: 0,
   },
-  title: { color: '#FFF', fontSize: 18, fontWeight: '700' },
+  title: { color: COLORS.text, fontSize: 18, fontWeight: '800' },
   closeBtn: { padding: 4 },
+  backBtn: { padding: 4, marginRight: 4 },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#121412',
-    borderColor: '#3A433D',
+    backgroundColor: COLORS.surfaceInput,
+    borderColor: COLORS.borderStrong,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: RADIUS.sm + 2,
     paddingHorizontal: 12,
-    height: 42,
+    height: 44,
+    marginBottom: 10,
+    flexShrink: 0,
+  },
+  searchInput: { flex: 1, color: COLORS.text, fontSize: 14, paddingVertical: 0 },
+  chipsScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    minHeight: 40,
     marginBottom: 10,
   },
-  searchInput: { flex: 1, color: '#FFF', fontSize: 14, paddingVertical: 0 },
-  chipsScroll: { flexGrow: 0, marginBottom: 10 },
-  chipsRow: { gap: 6, paddingRight: 8 },
+  chipsRow: {
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 8,
+    paddingVertical: 2,
+  },
   chip: {
-    backgroundColor: '#121412',
-    borderColor: '#2E3531',
+    minHeight: 34,
+    justifyContent: 'center',
+    backgroundColor: COLORS.surfaceInput,
+    borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 11,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
     paddingVertical: 6,
   },
-  chipActive: { backgroundColor: '#173326', borderColor: '#00E676' },
-  chipText: { color: '#AAA', fontSize: 12, fontWeight: '600' },
-  chipTextActive: { color: '#00E676' },
-  list: { flexGrow: 0 },
+  chipActive: { backgroundColor: COLORS.accentSoft, borderColor: COLORS.accent },
+  chipText: { color: COLORS.textMuted, fontSize: 12.5, fontWeight: '600' },
+  chipTextActive: { color: COLORS.accent },
   customBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#173326',
-    borderColor: '#00E676',
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accent,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: RADIUS.sm + 2,
     paddingHorizontal: 12,
     paddingVertical: 11,
     marginBottom: 8,
+    flexShrink: 0,
   },
-  customBtnText: { color: '#00E676', fontSize: 14, fontWeight: '700', flex: 1 },
+  customBtnText: { color: COLORS.accent, fontSize: 14, fontWeight: '700', flex: 1 },
+  list: { flexShrink: 1 },
+  listContent: { paddingBottom: 8 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#252A27',
+    borderBottomColor: COLORS.border,
   },
   rowInfo: { flex: 1 },
-  rowName: { color: '#FFF', fontSize: 13.5, fontWeight: '700' },
-  rowMeta: { color: '#88938C', fontSize: 11, marginTop: 2 },
+  rowName: { color: COLORS.text, fontSize: 13.5, fontWeight: '700' },
+  rowMeta: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
   previewBtn: { padding: 4 },
   pickBtn: {
     width: 30,
     height: 30,
-    borderRadius: 8,
-    backgroundColor: '#173326',
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   empty: { paddingVertical: 24, alignItems: 'center' },
-  emptyText: { color: '#88938C', fontSize: 13, textAlign: 'center' },
-
-  // Visor animado
-  previewBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.88)',
-    justifyContent: 'center',
-    padding: 16,
-    zIndex: 70,
-  },
+  emptyText: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center' },
   previewPanel: {
-    backgroundColor: '#181B19',
-    borderColor: '#343A36',
+    width: '100%',
+    maxHeight: '88%',
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.borderStrong,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: RADIUS.lg,
+    overflow: 'hidden',
+  },
+  previewScrollContent: {
     padding: 16,
   },
   previewHeader: {
@@ -442,7 +542,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 12,
   },
-  previewTitle: { color: '#FFF', fontSize: 18, fontWeight: '800' },
+  previewTitle: { color: COLORS.text, fontSize: 18, fontWeight: '800' },
   previewMeta: { color: '#9AE6B4', fontSize: 12, marginTop: 2 },
   stageCenter: { alignItems: 'center', marginBottom: 12 },
   controlsRow: {
@@ -455,8 +555,10 @@ const styles = StyleSheet.create({
   navIconBtn: {
     width: 36,
     height: 36,
-    borderRadius: 8,
-    backgroundColor: '#252A27',
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -464,36 +566,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#00E676',
-    borderRadius: 8,
+    backgroundColor: COLORS.accent,
+    borderRadius: RADIUS.sm,
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
-  controlBtnText: { color: '#121212', fontSize: 13, fontWeight: '800' },
+  controlBtnText: { color: COLORS.textInverse, fontSize: 13, fontWeight: '800' },
   speedBtn: {
-    backgroundColor: '#121412',
-    borderColor: '#3A433D',
+    backgroundColor: COLORS.surfaceInput,
+    borderColor: COLORS.borderStrong,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: RADIUS.sm,
     paddingHorizontal: 11,
     paddingVertical: 8,
   },
-  speedBtnActive: { backgroundColor: '#132B3A', borderColor: '#38BDF8' },
-  speedBtnText: { color: '#D5DDD8', fontSize: 12, fontWeight: '700' },
-  speedBtnTextActive: { color: '#38BDF8' },
+  speedBtnActive: { backgroundColor: COLORS.blueSoft, borderColor: COLORS.blue },
+  speedBtnText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+  speedBtnTextActive: { color: COLORS.blue },
   musclesBox: {
-    backgroundColor: '#121412',
-    borderRadius: 9,
+    backgroundColor: COLORS.surfaceInput,
+    borderColor: COLORS.border,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm + 2,
     paddingHorizontal: 12,
     paddingVertical: 8,
     gap: 3,
     marginBottom: 10,
   },
-  muscleLine: { color: '#E1E9E3', fontSize: 12 },
-  muscleLabel: { color: '#00E676', fontWeight: '700' },
+  muscleLine: { color: COLORS.textSecondary, fontSize: 12 },
+  muscleLabel: { color: COLORS.accent, fontWeight: '700' },
   tipsBox: { gap: 4, marginBottom: 14 },
-  tipsHeading: { color: '#88938C', fontSize: 10, fontWeight: '700', marginBottom: 2 },
-  tipItem: { color: '#C4CCC7', fontSize: 12, lineHeight: 17 },
+  tipsHeading: { color: COLORS.textMuted, fontSize: 10, fontWeight: '800', marginBottom: 2 },
+  tipItem: { color: COLORS.textSecondary, fontSize: 12, lineHeight: 17 },
   previewActions: { flexDirection: 'row' },
   addFromPreviewBtn: {
     flex: 1,
@@ -501,9 +605,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#00E676',
-    borderRadius: 9,
+    backgroundColor: COLORS.accent,
+    borderRadius: RADIUS.sm + 2,
     paddingVertical: 12,
   },
-  addFromPreviewText: { color: '#121212', fontSize: 14, fontWeight: '800' },
+  addFromPreviewText: { color: COLORS.textInverse, fontSize: 14, fontWeight: '800' },
 });

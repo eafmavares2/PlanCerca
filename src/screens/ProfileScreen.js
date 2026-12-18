@@ -11,6 +11,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -28,6 +29,15 @@ import {
   obtenerPerfil,
   subirAvatar,
 } from '../services/api';
+import {
+  DEFAULT_NOTIF_PREFS,
+  cancelarTodasNotificaciones,
+  guardarPreferenciasNotificaciones,
+  inicializarNotificaciones,
+  notificarAhora,
+  obtenerPreferenciasNotificaciones,
+  programarTemporizador,
+} from '../utils/notificaciones';
 
 const KG_TO_LB = 2.20462;
 
@@ -65,6 +75,19 @@ const BODY_MEASURE_FIELDS = [
 const GOAL_LABEL = Object.fromEntries(GOALS.map((g) => [g.key, g.label]));
 const ACTIVITY_LABEL = Object.fromEntries(ACTIVITY_LEVELS.map((a) => [a.key, a.label]));
 const SEX_LABEL = Object.fromEntries(SEX_OPTIONS.map((s) => [s.key, s.label]));
+
+const WEEKDAY_CHIPS = [
+  { key: 2, label: 'L' },
+  { key: 3, label: 'M' },
+  { key: 4, label: 'M' },
+  { key: 5, label: 'J' },
+  { key: 6, label: 'V' },
+  { key: 7, label: 'S' },
+  { key: 1, label: 'D' },
+];
+
+const formatHourMin = (hora, minuto) =>
+  `${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')}`;
 
 const parseDecimal = (text) => {
   const clean = String(text ?? '').trim().replace(',', '.');
@@ -194,6 +217,79 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
 
   const unit = profile?.weight_unit || 'kg';
   const dailyGoals = useMemo(() => resolveGoals(profile), [profile]);
+  const [notifPrefs, setNotifPrefs] = useState(DEFAULT_NOTIF_PREFS);
+  const [updatingNotifs, setUpdatingNotifs] = useState(false);
+
+  useEffect(() => {
+    obtenerPreferenciasNotificaciones().then(setNotifPrefs).catch(() => {});
+  }, []);
+
+  const aplicarCambioNotif = async (cambios) => {
+    if (updatingNotifs) return;
+    setUpdatingNotifs(true);
+    try {
+      if (cambios.activas === true) {
+        const permitido = await inicializarNotificaciones({ solicitarPermiso: true });
+        if (!permitido) {
+          Alert.alert(
+            'Permiso requerido',
+            'Activa las notificaciones de FitYav en los ajustes de tu teléfono.'
+          );
+          return;
+        }
+      }
+      const guardadas = await guardarPreferenciasNotificaciones(cambios);
+      setNotifPrefs(guardadas);
+    } finally {
+      setUpdatingNotifs(false);
+    }
+  };
+
+  const toggleDiaEntrenamiento = (dia) => {
+    const existe = notifPrefs.diasEntrenamiento.includes(dia);
+    const siguientes = existe
+      ? notifPrefs.diasEntrenamiento.filter((d) => d !== dia)
+      : [...notifPrefs.diasEntrenamiento, dia];
+    aplicarCambioNotif({ diasEntrenamiento: siguientes });
+  };
+
+  const cambiarHoraEntrenamiento = (deltaMinutos) => {
+    const total =
+      (notifPrefs.horaEntrenamiento * 60 +
+        notifPrefs.minutoEntrenamiento +
+        deltaMinutos +
+        1440) %
+      1440;
+    aplicarCambioNotif({
+      horaEntrenamiento: Math.floor(total / 60),
+      minutoEntrenamiento: total % 60,
+    });
+  };
+
+  const probarNotificacion = async () => {
+    const permitido = await inicializarNotificaciones({ solicitarPermiso: true });
+    if (!permitido) {
+      Alert.alert(
+        'Permiso requerido',
+        'Activa las notificaciones de FitYav en los ajustes de tu teléfono.'
+      );
+      return;
+    }
+    const ok = await programarTemporizador({
+      id: 'prueba-fityav',
+      titulo: 'FitYav',
+      cuerpo: 'Las notificaciones están funcionando correctamente.',
+      segundos: 5,
+      data: { pantalla: 'home' },
+      ignorarPreferencia: true,
+    });
+    if (ok) {
+      Alert.alert(
+        'Prueba programada',
+        'Minimiza la app: recibirás un aviso en 5 segundos.'
+      );
+    }
+  };
 
   const loadAll = useCallback(async ({ silent = false } = {}) => {
     try {
@@ -551,6 +647,12 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
       await crearMedida(payload);
       setMeasureModalVisible(false);
       await loadAll({ silent: true });
+      notificarAhora({
+        id: 'medida-guardada',
+        titulo: 'Medición registrada',
+        cuerpo: `Peso guardado: ${formatWeight(weightKg, unit)}.`,
+        data: { pantalla: 'Profile' },
+      }).catch(() => {});
     } catch (error) {
       Alert.alert('No se pudo registrar', error.message || 'Intenta nuevamente.');
     } finally {
@@ -586,9 +688,20 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
       '¿Seguro que deseas salir de tu cuenta en FitYav?',
       [
         { text: 'Cancelar', style: 'cancel' },
-        { text: 'Salir', style: 'destructive', onPress: onLogout },
+        {
+          text: 'Salir',
+          style: 'destructive',
+          onPress: async () => {
+            await cancelarTodasNotificaciones();
+            onLogout?.();
+          },
+        },
       ]
     );
+  };
+
+  const openPlanRecalculation = () => {
+    navigation.navigate('Home', { openOnboarding: true });
   };
 
   const chartPoints = useMemo(() => {
@@ -836,8 +949,8 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
             {/* Metas diarias conectadas al Dashboard */}
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitleNoMargin}>Metas diarias</Text>
-              <TouchableOpacity style={styles.editInlineBtn} onPress={openEditProfile}>
-                <Text style={styles.editInlineBtnText}>Editar</Text>
+              <TouchableOpacity style={styles.editInlineBtn} onPress={openPlanRecalculation}>
+                <Text style={styles.editInlineBtnText}>Recalcular plan</Text>
               </TouchableOpacity>
             </View>
             <View style={styles.card}>
@@ -858,6 +971,89 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
               <Text style={styles.footNote}>
                 Estas metas se sincronizan con Inicio, Cardio, Diario y Nutrición y Agua.
               </Text>
+            </View>
+
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitleNoMargin}>Notificaciones</Text>
+              <TouchableOpacity style={styles.editInlineBtn} onPress={probarNotificacion}>
+                <Text style={styles.editInlineBtnText}>Probar (5s)</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.card}>
+              <View style={styles.notifSwitchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.notifTitle}>Recordatorios activos</Text>
+                  <Text style={styles.notifSub}>
+                    Agua, comidas, Diario, metas diarias y descanso de series.
+                  </Text>
+                </View>
+                <Switch
+                  value={notifPrefs.activas}
+                  disabled={updatingNotifs}
+                  onValueChange={(val) => aplicarCambioNotif({ activas: val })}
+                  trackColor={{ false: '#333', true: '#173326' }}
+                  thumbColor={notifPrefs.activas ? '#00E676' : '#888'}
+                />
+              </View>
+
+              {notifPrefs.activas ? (
+                <>
+                  <Text style={styles.notifLabel}>Días de entrenamiento</Text>
+                  <View style={styles.dayChipRow}>
+                    {WEEKDAY_CHIPS.map((d) => {
+                      const active = notifPrefs.diasEntrenamiento.includes(d.key);
+                      return (
+                        <TouchableOpacity
+                          key={d.key}
+                          style={[styles.dayChip, active && styles.dayChipActive]}
+                          onPress={() => toggleDiaEntrenamiento(d.key)}
+                        >
+                          <Text
+                            style={[
+                              styles.dayChipText,
+                              active && styles.dayChipTextActive,
+                            ]}
+                          >
+                            {d.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.timeStepperRow}>
+                    <Text style={styles.notifLabelNoMargin}>Hora de entreno</Text>
+                    <View style={styles.timeControls}>
+                      <TouchableOpacity
+                        style={styles.timeStepBtn}
+                        onPress={() => cambiarHoraEntrenamiento(-30)}
+                      >
+                        <Ionicons name="remove" size={16} color="#FFF" />
+                      </TouchableOpacity>
+                      <Text style={styles.timeValue}>
+                        {formatHourMin(
+                          notifPrefs.horaEntrenamiento,
+                          notifPrefs.minutoEntrenamiento
+                        )}
+                      </Text>
+                      <TouchableOpacity
+                        style={styles.timeStepBtn}
+                        onPress={() => cambiarHoraEntrenamiento(30)}
+                      >
+                        <Ionicons name="add" size={16} color="#FFF" />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  <Text style={styles.footNote}>
+                    Fijos: agua (10:00, 14:00, 18:00) · comidas (13:00, 19:30) · Diario (21:00) · medidas (Dom 09:00).
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.footNote}>
+                  Las notificaciones están pausadas en este dispositivo.
+                </Text>
+              )}
             </View>
 
             {/* Evolución de peso */}
@@ -1128,45 +1324,6 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
                 ))}
               </View>
 
-              <Text style={styles.modalSubheading}>Metas diarias</Text>
-              <Text style={styles.inputLabel}>Pasos por día</Text>
-              <TextInput
-                style={styles.input}
-                placeholder={String(DEFAULT_GOALS.steps)}
-                placeholderTextColor="#666"
-                keyboardType="number-pad"
-                value={profileForm.daily_step_goal}
-                onChangeText={(v) => setProfileForm((p) => ({ ...p, daily_step_goal: v }))}
-              />
-
-              <View style={styles.doubleInputRow}>
-                <View style={styles.halfInput}>
-                  <Text style={styles.inputLabel}>Agua diaria (ml)</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder={String(DEFAULT_GOALS.waterMl)}
-                    placeholderTextColor="#666"
-                    keyboardType="number-pad"
-                    value={profileForm.daily_water_goal_ml}
-                    onChangeText={(v) =>
-                      setProfileForm((p) => ({ ...p, daily_water_goal_ml: v }))
-                    }
-                  />
-                </View>
-                <View style={styles.halfInput}>
-                  <Text style={styles.inputLabel}>Minutos activos</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder={String(DEFAULT_GOALS.activeMinutes)}
-                    placeholderTextColor="#666"
-                    keyboardType="number-pad"
-                    value={profileForm.daily_active_minutes_goal}
-                    onChangeText={(v) =>
-                      setProfileForm((p) => ({ ...p, daily_active_minutes_goal: v }))
-                    }
-                  />
-                </View>
-              </View>
             </ScrollView>
 
             <View style={styles.modalActions}>
@@ -1461,6 +1618,60 @@ const styles = StyleSheet.create({
   miniLabel: { color: '#888', fontSize: 12 },
   miniValue: { color: '#FFF', fontSize: 16, fontWeight: '700', marginTop: 3 },
   footNote: { color: '#888', fontSize: 12, lineHeight: 17, marginTop: 12 },
+  notifSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  notifTitle: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+  notifSub: { color: '#888', fontSize: 12, marginTop: 2 },
+  notifLabel: {
+    color: '#CCC',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 14,
+    marginBottom: 8,
+  },
+  notifLabelNoMargin: { color: '#CCC', fontSize: 12, fontWeight: '600' },
+  dayChipRow: { flexDirection: 'row', gap: 6 },
+  dayChip: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: '#2A2A2A',
+    borderWidth: 1,
+    borderColor: '#363636',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayChipActive: { backgroundColor: '#00E676', borderColor: '#00E676' },
+  dayChipText: { color: '#E0E0E0', fontSize: 12, fontWeight: '700' },
+  dayChipTextActive: { color: '#121212', fontWeight: '800' },
+  timeStepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+  },
+  timeControls: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  timeStepBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: '#2A2A2A',
+    borderWidth: 1,
+    borderColor: '#3A3A3A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeValue: {
+    color: '#00E676',
+    fontSize: 16,
+    fontWeight: '800',
+    minWidth: 50,
+    textAlign: 'center',
+  },
 
   chartRow: {
     flexDirection: 'row',

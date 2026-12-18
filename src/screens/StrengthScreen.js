@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -29,6 +29,35 @@ import {
   getWeeklyActivity,
 } from '../utils/strengthStats';
 import ActiveWorkoutScreen from './ActiveWorkoutScreen';
+import { notificarUnaVez } from '../utils/notificaciones';
+
+const WEEKDAY_SHORT = {
+  0: 'D',
+  1: 'L',
+  2: 'M',
+  3: 'M',
+  4: 'J',
+  5: 'V',
+  6: 'S',
+};
+
+const parseDayMeta = (dateStr, fallbackLabel) => {
+  const match = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return {
+      dayNumber: '',
+      shortLabel: fallbackLabel === 'X' ? 'M' : fallbackLabel || '',
+    };
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const weekday = new Date(year, month, day).getDay();
+  return {
+    dayNumber: String(day),
+    shortLabel: WEEKDAY_SHORT[weekday] || fallbackLabel || '',
+  };
+};
 
 function ExerciseProgressChart({ points, metric = 'maxWeight' }) {
   const width = 300;
@@ -162,6 +191,29 @@ export default function StrengthScreen({ routines = [], workouts = [], onRefresh
   const annotatedWorkouts = useMemo(() => annotateWorkoutsWithPRs(workouts), [workouts]);
   const weekly = useMemo(() => getWeeklyActivity(workouts), [workouts]);
   const progressList = useMemo(() => buildExerciseProgressList(workouts), [workouts]);
+
+  const seenWorkoutIdsRef = useRef(new Set(workouts.map((w) => String(w.id))));
+
+  useEffect(() => {
+    const ahora = Date.now();
+    for (const w of annotatedWorkouts) {
+      const wid = String(w.id);
+      if (seenWorkoutIdsRef.current.has(wid)) continue;
+      seenWorkoutIdsRef.current.add(wid);
+      const createdMs = new Date(w.created_at).getTime();
+      const esReciente =
+        Number.isFinite(createdMs) && ahora - createdMs < 10 * 60 * 1000;
+      if (esReciente && w.prCount > 0) {
+        notificarUnaVez({
+          clave: `pr-logro-${wid}`,
+          id: `pr-logro-${wid}`,
+          titulo: 'Nuevo récord personal',
+          cuerpo: `Lograste ${w.prCount} ${w.prCount === 1 ? 'PR' : 'PRs'} en ${w.routine_name}.`,
+          data: { pantalla: 'strength' },
+        }).catch(() => {});
+      }
+    }
+  }, [annotatedWorkouts]);
 
   const recentExerciseNames = useMemo(
     () => progressList.slice(0, 10).map((e) => e.name),
@@ -585,33 +637,44 @@ export default function StrengthScreen({ routines = [], workouts = [], onRefresh
             </View>
 
             <View style={styles.weekDaysRow}>
-              {weekly.days.map((d) => (
-                <View key={d.dateStr} style={styles.weekDayItem}>
-                  <View
-                    style={[
-                      styles.weekDayCircle,
-                      d.trained && styles.weekDayCircleDone,
-                      d.isToday && !d.trained && styles.weekDayCircleToday,
-                    ]}
-                  >
-                    {d.trained ? (
-                      <Ionicons name="checkmark" size={13} color="#121212" />
-                    ) : (
+              {weekly.days.map((d) => {
+                const meta = parseDayMeta(d.dateStr, d.label);
+                return (
+                  <View key={d.dateStr} style={styles.weekDayItem}>
+                    <View
+                      style={[
+                        styles.weekDayCircle,
+                        d.trained && styles.weekDayCircleDone,
+                        d.isToday && !d.trained && styles.weekDayCircleToday,
+                      ]}
+                    >
                       <Text
                         style={[
                           styles.weekDayLabelInner,
-                          d.isToday && { color: '#00E676' },
+                          d.trained && styles.weekDayLabelDone,
+                          d.isToday && !d.trained && styles.weekDayLabelToday,
                         ]}
                       >
-                        {d.label}
+                        {meta.dayNumber || meta.shortLabel}
                       </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.weekDayCaption,
+                        d.trained && styles.weekDayCaptionDone,
+                        d.isToday && styles.weekDayCaptionToday,
+                      ]}
+                    >
+                      {meta.shortLabel}
+                    </Text>
+                    {d.isToday ? (
+                      <View style={styles.weekTodayDot} />
+                    ) : (
+                      <View style={styles.weekTodaySpacer} />
                     )}
                   </View>
-                  <Text style={[styles.weekDayCaption, d.isToday && { color: '#00E676' }]}>
-                    {d.label}
-                  </Text>
-                </View>
-              ))}
+                );
+              })}
             </View>
           </View>
 
@@ -1216,17 +1279,25 @@ const styles = StyleSheet.create({
   weekDaysRow: { flexDirection: 'row', justifyContent: 'space-between' },
   weekDayItem: { alignItems: 'center', gap: 4, flex: 1 },
   weekDayCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: '#252A27',
+    borderWidth: 1,
+    borderColor: '#323835',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  weekDayCircleDone: { backgroundColor: '#00E676' },
-  weekDayCircleToday: { borderWidth: 1.5, borderColor: '#00E676' },
-  weekDayLabelInner: { color: '#88938C', fontSize: 11, fontWeight: '700' },
-  weekDayCaption: { color: '#6E7A73', fontSize: 10, fontWeight: '600' },
+  weekDayCircleDone: { backgroundColor: '#00E676', borderColor: '#00E676' },
+  weekDayCircleToday: { backgroundColor: '#173326', borderWidth: 1.5, borderColor: '#00E676' },
+  weekDayLabelInner: { color: '#C4CCC7', fontSize: 12, fontWeight: '700' },
+  weekDayLabelDone: { color: '#121212' },
+  weekDayLabelToday: { color: '#00E676', fontWeight: '800' },
+  weekDayCaption: { color: '#7D8982', fontSize: 11, fontWeight: '600' },
+  weekDayCaptionDone: { color: '#E4EBE6' },
+  weekDayCaptionToday: { color: '#00E676', fontWeight: '800' },
+  weekTodayDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#00E676', marginTop: 1 },
+  weekTodaySpacer: { width: 4, height: 4, marginTop: 1 },
 
   emptyStartBtn: {
     flexDirection: 'row',

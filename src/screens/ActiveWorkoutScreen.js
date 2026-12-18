@@ -19,12 +19,18 @@ import {
 } from '../components/ExercisePickerModal';
 import { REST_OPTIONS, SET_TYPES } from '../data/exercises-catalog';
 import { crearRegistro } from '../services/api';
-import { parseDecimal, parseInteger } from '../utils/format';
+import { COLORS, RADIUS } from '../theme/theme';
+import { formatNumber, parseDecimal, parseInteger } from '../utils/format';
 import {
   buildExerciseProgressList,
   formatDurationClock,
   getPreviousExerciseData,
 } from '../utils/strengthStats';
+import {
+  cancelarNotificacion,
+  notificarAhora,
+  programarTemporizador,
+} from '../utils/notificaciones';
 
 const SET_TYPE_ORDER = ['N', 'W', 'D', 'F'];
 const REST_VALUES = REST_OPTIONS.map((o) => o.seconds);
@@ -94,7 +100,6 @@ export default function ActiveWorkoutScreen({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [previewExercise, setPreviewExercise] = useState(null);
 
-  // Temporizador de descanso basado en timestamp real (preciso aunque se minimice la app)
   const [restSecondsLeft, setRestSecondsLeft] = useState(0);
   const [restExerciseName, setRestExerciseName] = useState('');
   const startTimeRef = useRef(Date.now());
@@ -134,7 +139,6 @@ export default function ActiveWorkoutScreen({
     }, 500);
 
     return () => clearInterval(timer);
-    // Se reinicia únicamente al abrir/cambiar de rutina
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, routine]);
 
@@ -143,11 +147,21 @@ export default function ActiveWorkoutScreen({
       restEndAtRef.current = null;
       setRestSecondsLeft(0);
       setRestExerciseName('');
+      cancelarNotificacion('descanso-serie').catch(() => {});
       return;
     }
     restEndAtRef.current = Date.now() + seconds * 1000;
     setRestSecondsLeft(seconds);
     setRestExerciseName(exerciseName || '');
+    programarTemporizador({
+      id: 'descanso-serie',
+      titulo: 'Descanso terminado',
+      cuerpo: exerciseName
+        ? `Siguiente serie de ${exerciseName}.`
+        : 'Vuelve a FitYav para tu siguiente serie.',
+      segundos: seconds,
+      data: { pantalla: 'strength' },
+    }).catch(() => {});
   };
 
   const adjustRestTimer = (deltaSeconds) => {
@@ -158,16 +172,27 @@ export default function ActiveWorkoutScreen({
       restEndAtRef.current = null;
       setRestSecondsLeft(0);
       setRestExerciseName('');
+      cancelarNotificacion('descanso-serie').catch(() => {});
       return;
     }
     restEndAtRef.current = nextEnd;
     setRestSecondsLeft(left);
+    programarTemporizador({
+      id: 'descanso-serie',
+      titulo: 'Descanso terminado',
+      cuerpo: restExerciseName
+        ? `Siguiente serie de ${restExerciseName}.`
+        : 'Vuelve a FitYav para tu siguiente serie.',
+      segundos: left,
+      data: { pantalla: 'strength' },
+    }).catch(() => {});
   };
 
   const skipRestTimer = () => {
     restEndAtRef.current = null;
     setRestSecondsLeft(0);
     setRestExerciseName('');
+    cancelarNotificacion('descanso-serie').catch(() => {});
   };
 
   const completedSets = exercises.reduce(
@@ -175,7 +200,6 @@ export default function ActiveWorkoutScreen({
     0
   );
 
-  // El volumen efectivo excluye series de calentamiento (type === 'W'), igual que strengthStats.js
   const effectiveVolumeKg = exercises.reduce(
     (acc, ex) =>
       acc +
@@ -236,20 +260,18 @@ export default function ActiveWorkoutScreen({
 
   const toggleSetCompleted = (exerciseId, setId) => {
     setStatusError('');
-    let completedNow = false;
-    let targetExercise = null;
+    const targetExercise = exercises.find((ex) => ex.id === exerciseId);
+    const targetSet = targetExercise?.sets.find((s) => s.id === setId);
+    const completedNow = Boolean(targetSet && !targetSet.completed);
 
     setExercises((prev) =>
       prev.map((ex) => {
         if (ex.id !== exerciseId) return ex;
         return {
           ...ex,
-          sets: ex.sets.map((s) => {
-            if (s.id !== setId) return s;
-            completedNow = !s.completed;
-            targetExercise = ex;
-            return { ...s, completed: completedNow };
-          }),
+          sets: ex.sets.map((s) =>
+            s.id === setId ? { ...s, completed: !s.completed } : s
+          ),
         };
       })
     );
@@ -389,6 +411,12 @@ export default function ActiveWorkoutScreen({
         exercises_log: exercisesLog,
       });
       setSavedWorkout(true);
+      notificarAhora({
+        id: 'rutina-completada',
+        titulo: 'Entrenamiento guardado',
+        cuerpo: `${workoutTitle.trim() || 'Entrenamiento libre'}: ${completedSets} series · ${formatNumber(Math.round(effectiveVolumeKg))} kg.`,
+        data: { pantalla: 'strength' },
+      }).catch(() => {});
     } catch (error) {
       setSaving(false);
       setStatusError(
@@ -400,7 +428,6 @@ export default function ActiveWorkoutScreen({
     try {
       await onWorkoutFinished?.();
     } catch {
-      // Ya se persistió en backend; no se re-crea si el refresco falla
     } finally {
       setSaving(false);
       onClose();
@@ -422,14 +449,14 @@ export default function ActiveWorkoutScreen({
                 accessibilityRole="button"
                 accessibilityLabel="Minimizar o descartar entrenamiento"
               >
-                <Ionicons name="chevron-down" size={24} color="#FFF" />
+                <Ionicons name="chevron-down" size={24} color={COLORS.text} />
               </TouchableOpacity>
               <TextInput
                 style={styles.titleInput}
                 value={workoutTitle}
                 onChangeText={setWorkoutTitle}
                 placeholder="Nombre del entrenamiento"
-                placeholderTextColor="#77858F"
+                placeholderTextColor={COLORS.textMuted}
                 maxLength={120}
               />
             </View>
@@ -440,7 +467,7 @@ export default function ActiveWorkoutScreen({
               disabled={saving}
             >
               {saving ? (
-                <ActivityIndicator size="small" color="#121212" />
+                <ActivityIndicator size="small" color={COLORS.textInverse} />
               ) : (
                 <Text style={styles.finishBtnText}>Terminar</Text>
               )}
@@ -457,7 +484,7 @@ export default function ActiveWorkoutScreen({
             <View style={styles.liveStatItem}>
               <Text style={styles.liveStatLabel}>Vol. efectivo</Text>
               <Text style={styles.liveStatValue}>
-                {Math.round(effectiveVolumeKg).toLocaleString()} kg
+                {formatNumber(Math.round(effectiveVolumeKg))} kg
               </Text>
             </View>
             <View style={styles.liveStatItem}>
@@ -506,7 +533,7 @@ export default function ActiveWorkoutScreen({
           >
             {exercises.length === 0 ? (
               <View style={styles.emptyWorkoutBox}>
-                <Ionicons name="barbell-outline" size={34} color="#77858F" />
+                <Ionicons name="barbell-outline" size={34} color={COLORS.textMuted} />
                 <Text style={styles.emptyWorkoutTitle}>Entrenamiento vacío</Text>
                 <Text style={styles.emptyWorkoutDesc}>
                   Agrega ejercicios desde el catálogo para registrar series, pesos y tiempos de descanso.
@@ -523,7 +550,7 @@ export default function ActiveWorkoutScreen({
                         onPress={() => setPreviewExercise(exercise)}
                         accessibilityLabel={`Ver técnica de ${exercise.name}`}
                       >
-                        <Ionicons name="play" size={16} color="#00E676" />
+                        <Ionicons name="play" size={16} color={COLORS.accent} />
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={{ flex: 1 }}
@@ -540,7 +567,7 @@ export default function ActiveWorkoutScreen({
                         onPress={() => cycleExerciseRest(exercise.id)}
                         accessibilityLabel="Cambiar tiempo de descanso"
                       >
-                        <Ionicons name="timer-outline" size={13} color="#38BDF8" />
+                        <Ionicons name="timer-outline" size={13} color={COLORS.blue} />
                         <Text style={styles.restBadgeText}>
                           {formatRestLabel(exercise.rest_seconds)}
                         </Text>
@@ -551,7 +578,7 @@ export default function ActiveWorkoutScreen({
                         onPress={() => removeExercise(exercise.id)}
                         accessibilityLabel={`Eliminar ${exercise.name}`}
                       >
-                        <Ionicons name="trash-outline" size={18} color="#FF8A80" />
+                        <Ionicons name="trash-outline" size={18} color={COLORS.dangerText} />
                       </TouchableOpacity>
                     </View>
 
@@ -564,7 +591,7 @@ export default function ActiveWorkoutScreen({
                           ? `Nota anterior: ${exercise.previousNote}`
                           : 'Agregar nota (agarre, tempo, RPE)...'
                       }
-                      placeholderTextColor="#6E7A73"
+                      placeholderTextColor={COLORS.textMuted}
                       maxLength={160}
                     />
 
@@ -574,7 +601,7 @@ export default function ActiveWorkoutScreen({
                       <Text style={[styles.colHeader, styles.colInput]}>KG</Text>
                       <Text style={[styles.colHeader, styles.colInput]}>REPS</Text>
                       <View style={styles.colCheck}>
-                        <Ionicons name="checkmark" size={15} color="#88938C" />
+                        <Ionicons name="checkmark" size={15} color={COLORS.textMuted} />
                       </View>
                       <View style={styles.colDelete} />
                     </View>
@@ -598,7 +625,7 @@ export default function ActiveWorkoutScreen({
                               style={[
                                 styles.setNumberBadge,
                                 {
-                                  backgroundColor: setItem.completed ? '#173326' : meta.bg,
+                                  backgroundColor: setItem.completed ? COLORS.accentSoft : meta.bg,
                                   borderColor: setItem.type !== 'N' ? meta.color : 'transparent',
                                   borderWidth: setItem.type !== 'N' ? 1 : 0,
                                 },
@@ -612,8 +639,8 @@ export default function ActiveWorkoutScreen({
                                       setItem.type !== 'N'
                                         ? meta.color
                                         : setItem.completed
-                                        ? '#00E676'
-                                        : '#FFF',
+                                        ? COLORS.accent
+                                        : COLORS.text,
                                   },
                                 ]}
                               >
@@ -659,7 +686,7 @@ export default function ActiveWorkoutScreen({
                             <Ionicons
                               name="checkmark"
                               size={18}
-                              color={setItem.completed ? '#121212' : '#77858F'}
+                              color={setItem.completed ? COLORS.textInverse : COLORS.textMuted}
                             />
                           </TouchableOpacity>
 
@@ -668,7 +695,7 @@ export default function ActiveWorkoutScreen({
                             onPress={() => removeSetFromExercise(exercise.id, setItem.id)}
                             accessibilityLabel="Eliminar serie"
                           >
-                            <Ionicons name="close" size={16} color="#77858F" />
+                            <Ionicons name="close" size={16} color={COLORS.textMuted} />
                           </TouchableOpacity>
                         </View>
                       );
@@ -678,7 +705,7 @@ export default function ActiveWorkoutScreen({
                       style={styles.addSetBtn}
                       onPress={() => addSetToExercise(exercise.id)}
                     >
-                      <Ionicons name="add" size={16} color="#FFF" />
+                      <Ionicons name="add" size={16} color={COLORS.text} />
                       <Text style={styles.addSetBtnText}>Agregar Serie</Text>
                     </TouchableOpacity>
                   </View>
@@ -690,7 +717,7 @@ export default function ActiveWorkoutScreen({
               style={styles.addExerciseBtn}
               onPress={() => setPickerOpen(true)}
             >
-              <Ionicons name="add-circle-outline" size={20} color="#00E676" />
+              <Ionicons name="add-circle-outline" size={20} color={COLORS.accent} />
               <Text style={styles.addExerciseBtnText}>Agregar Ejercicio del Catálogo</Text>
             </TouchableOpacity>
           </ScrollView>
@@ -743,7 +770,7 @@ export default function ActiveWorkoutScreen({
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#121212' },
+  safeArea: { flex: 1, backgroundColor: COLORS.bg },
   container: { flex: 1 },
   topBar: {
     flexDirection: 'row',
@@ -753,67 +780,67 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#252926',
+    borderBottomColor: COLORS.border,
   },
   backGroup: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
-  titleInput: { color: '#FFF', fontSize: 16, fontWeight: '700', flex: 1, paddingVertical: 4 },
+  titleInput: { color: COLORS.text, fontSize: 16, fontWeight: '700', flex: 1, paddingVertical: 4 },
   finishBtn: {
-    backgroundColor: '#00E676',
-    borderRadius: 8,
+    backgroundColor: COLORS.accent,
+    borderRadius: RADIUS.sm,
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  finishBtnText: { color: '#121212', fontSize: 14, fontWeight: '700' },
+  finishBtnText: { color: COLORS.textInverse, fontSize: 14, fontWeight: '800' },
   liveStatsBar: {
     flexDirection: 'row',
     paddingHorizontal: 18,
     paddingVertical: 12,
-    backgroundColor: '#181B19',
+    backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#252926',
+    borderBottomColor: COLORS.border,
   },
   liveStatItem: { flex: 1 },
-  liveStatLabel: { color: '#88938C', fontSize: 11, fontWeight: '600', marginBottom: 2 },
-  liveStatHighlight: { color: '#00E676', fontSize: 16, fontWeight: '700' },
-  liveStatValue: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+  liveStatLabel: { color: COLORS.textMuted, fontSize: 11, fontWeight: '600', marginBottom: 2 },
+  liveStatHighlight: { color: COLORS.accent, fontSize: 16, fontWeight: '800' },
+  liveStatValue: { color: COLORS.text, fontSize: 16, fontWeight: '800' },
   restBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#132B3A',
+    backgroundColor: COLORS.blueSoft,
     borderBottomWidth: 1,
-    borderBottomColor: '#38BDF8',
+    borderBottomColor: COLORS.blue,
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
   restLabel: { color: '#9CCCE3', fontSize: 11, fontWeight: '600' },
-  restTime: { color: '#38BDF8', fontSize: 17, fontWeight: '800' },
+  restTime: { color: COLORS.blue, fontSize: 17, fontWeight: '800' },
   restActionBtn: {
     backgroundColor: '#1E3C4E',
-    borderRadius: 7,
+    borderRadius: RADIUS.sm - 1,
     paddingHorizontal: 9,
     paddingVertical: 6,
   },
   restActionText: { color: '#E0F2FE', fontSize: 12, fontWeight: '700' },
   restSkipBtn: {
-    backgroundColor: '#38BDF8',
-    borderRadius: 7,
+    backgroundColor: COLORS.blue,
+    borderRadius: RADIUS.sm - 1,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  restSkipText: { color: '#121212', fontSize: 12, fontWeight: '800' },
-  errorBanner: { backgroundColor: '#3A1816', paddingHorizontal: 16, paddingVertical: 8 },
-  errorBannerText: { color: '#FF8A80', fontSize: 12, fontWeight: '600' },
+  restSkipText: { color: COLORS.textInverse, fontSize: 12, fontWeight: '800' },
+  errorBanner: { backgroundColor: COLORS.dangerSoft, paddingHorizontal: 16, paddingVertical: 8 },
+  errorBannerText: { color: COLORS.dangerText, fontSize: 12, fontWeight: '600' },
   scrollArea: { flex: 1 },
   scrollContent: { padding: 16, paddingBottom: 36 },
   emptyWorkoutBox: { alignItems: 'center', paddingVertical: 40, gap: 8 },
-  emptyWorkoutTitle: { color: '#FFF', fontSize: 16, fontWeight: '700' },
-  emptyWorkoutDesc: { color: '#AAA', fontSize: 13, textAlign: 'center', maxWidth: 280 },
+  emptyWorkoutTitle: { color: COLORS.text, fontSize: 16, fontWeight: '700' },
+  emptyWorkoutDesc: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', maxWidth: 280 },
   exerciseBlock: {
-    backgroundColor: '#1A1D1B',
-    borderColor: '#2B302D',
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: RADIUS.md,
     padding: 14,
     marginBottom: 14,
   },
@@ -822,29 +849,31 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#173326',
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  exerciseName: { color: '#00E676', fontSize: 15.5, fontWeight: '700' },
-  exerciseMuscle: { color: '#88938C', fontSize: 11, marginTop: 1 },
+  exerciseName: { color: COLORS.accent, fontSize: 15.5, fontWeight: '700' },
+  exerciseMuscle: { color: COLORS.textMuted, fontSize: 11, marginTop: 1 },
   restBadgeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: '#132B3A',
+    backgroundColor: COLORS.blueSoft,
     borderRadius: 6,
     paddingHorizontal: 7,
     paddingVertical: 4,
   },
-  restBadgeText: { color: '#38BDF8', fontSize: 11, fontWeight: '700' },
+  restBadgeText: { color: COLORS.blue, fontSize: 11, fontWeight: '700' },
   removeExBtn: { padding: 5 },
   notesInput: {
-    backgroundColor: '#121412',
-    borderColor: '#2B322E',
+    backgroundColor: COLORS.surfaceInput,
+    borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 7,
-    color: '#D5DDD8',
+    color: COLORS.textSecondary,
     fontSize: 12,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -855,10 +884,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingBottom: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#262B28',
+    borderBottomColor: COLORS.border,
     marginBottom: 6,
   },
-  colHeader: { color: '#88938C', fontSize: 10, fontWeight: '700', textAlign: 'center' },
+  colHeader: { color: COLORS.textMuted, fontSize: 10, fontWeight: '700', textAlign: 'center' },
   colSet: { width: 40, alignItems: 'center', justifyContent: 'center' },
   colPrev: { flex: 1, textAlign: 'center' },
   colInput: { width: 62, paddingHorizontal: 3 },
@@ -868,89 +897,92 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: RADIUS.sm,
     marginBottom: 4,
   },
-  setRowCompleted: { backgroundColor: '#152B20' },
+  setRowCompleted: { backgroundColor: COLORS.accentSoft },
   setNumberBadge: {
     width: 28,
     height: 28,
     borderRadius: 7,
-    backgroundColor: '#252A27',
+    backgroundColor: COLORS.surfaceElevated,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  setNumberText: { color: '#FFF', fontSize: 12, fontWeight: '800' },
-  prevText: { color: '#88938C', fontSize: 12 },
+  setNumberText: { color: COLORS.text, fontSize: 12, fontWeight: '800' },
+  prevText: { color: COLORS.textMuted, fontSize: 12 },
   numInput: {
-    backgroundColor: '#121412',
-    borderColor: '#343A36',
+    backgroundColor: COLORS.surfaceInput,
+    borderColor: COLORS.borderStrong,
     borderWidth: 1,
-    borderRadius: 8,
-    color: '#FFF',
+    borderRadius: RADIUS.sm,
+    color: COLORS.text,
     fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
     paddingVertical: 6,
   },
-  numInputDone: { borderColor: '#00E676', backgroundColor: '#12221A' },
+  numInputDone: { borderColor: COLORS.accent, backgroundColor: '#12221A' },
   checkBtn: {
     width: 32,
     height: 32,
-    borderRadius: 8,
-    backgroundColor: '#252A27',
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.surfaceElevated,
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 2,
   },
-  checkBtnDone: { backgroundColor: '#00E676' },
+  checkBtnDone: { backgroundColor: COLORS.accent },
   addSetBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#252A27',
-    borderRadius: 8,
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
     paddingVertical: 9,
     marginTop: 8,
   },
-  addSetBtnText: { color: '#FFF', fontSize: 13, fontWeight: '700' },
+  addSetBtnText: { color: COLORS.text, fontSize: 13, fontWeight: '700' },
   addExerciseBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#173326',
-    borderColor: '#00E676',
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accent,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: RADIUS.sm + 2,
     paddingVertical: 12,
   },
-  addExerciseBtnText: { color: '#00E676', fontSize: 14, fontWeight: '700' },
+  addExerciseBtnText: { color: COLORS.accent, fontSize: 14, fontWeight: '700' },
   overlayBackdrop: {
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
     padding: 20,
-    backgroundColor: 'rgba(0,0,0,0.8)',
-    zIndex: 90,
+    backgroundColor: COLORS.backdrop,
+    zIndex: 110,
+    elevation: 45,
   },
   modalPanel: {
-    backgroundColor: '#1B1E1C',
-    borderColor: '#343A36',
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.borderStrong,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: RADIUS.md,
     padding: 20,
   },
-  modalTitle: { color: '#FFF', fontSize: 18, fontWeight: '700', marginBottom: 10 },
-  modalDesc: { color: '#C4CCC7', fontSize: 14, lineHeight: 20, marginBottom: 14 },
+  modalTitle: { color: COLORS.text, fontSize: 18, fontWeight: '800', marginBottom: 10 },
+  modalDesc: { color: COLORS.textSecondary, fontSize: 14, lineHeight: 20, marginBottom: 14 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
   cancelBtn: { paddingHorizontal: 14, paddingVertical: 10 },
-  cancelText: { color: '#D2D8D4', fontSize: 14, fontWeight: '600' },
+  cancelText: { color: COLORS.textSecondary, fontSize: 14, fontWeight: '600' },
   discardBtn: {
-    backgroundColor: '#B3261E',
-    borderRadius: 8,
+    backgroundColor: COLORS.dangerSolid,
+    borderRadius: RADIUS.sm,
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
-  discardText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+  discardText: { color: COLORS.text, fontSize: 14, fontWeight: '700' },
 });

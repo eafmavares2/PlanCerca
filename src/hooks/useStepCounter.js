@@ -4,6 +4,7 @@ import { AppState, Linking, PermissionsAndroid, Platform } from 'react-native';
 import { DEFAULT_GOALS } from '../data/fitness-sections';
 import { crearRegistro, hasActiveSession, obtenerRegistros } from '../services/api';
 import { getLocalDateString } from '../utils/format';
+import { stepsToKcal, stepsToKm } from '../utils/steps';
 
 const DEFAULT_STEP_GOAL = DEFAULT_GOALS.steps;
 const CONFIRMATION_STEPS = 4;
@@ -11,7 +12,7 @@ const MIN_STEP_INTERVAL_MS = 350;
 const MAX_STEP_INTERVAL_MS = 1300;
 const SYNC_DEBOUNCE_MS = 3000;
 
-export function useStepCounter(userId, initialStepLog) {
+export function useStepCounter(userId, initialStepLog, goalOverride) {
   const [steps, setSteps] = useState(0);
   const [goal, setGoal] = useState(DEFAULT_STEP_GOAL);
   const [sensorMode, setSensorMode] = useState('checking');
@@ -26,6 +27,7 @@ export function useStepCounter(userId, initialStepLog) {
   const baseStepsRef = useRef(0);
   const sessionStepsRef = useRef(0);
   const latestStepsRef = useRef(0);
+  const pendingMinStepsRef = useRef(0);
   const lastHardwareStepsRef = useRef(0);
   const goalRef = useRef(DEFAULT_STEP_GOAL);
   const syncTimeoutRef = useRef(null);
@@ -135,8 +137,7 @@ export function useStepCounter(userId, initialStepLog) {
     baseStepsRef.current = 0;
     sessionStepsRef.current = 0;
     latestStepsRef.current = 0;
-    // Si el podómetro de hardware ya estaba activo, conserva lastHardwareStepsRef
-    // para que el siguiente evento sume solo el delta posterior a medianoche.
+    pendingMinStepsRef.current = 0;
     if (!hardwareConfirmedRef.current) {
       lastHardwareStepsRef.current = 0;
     }
@@ -146,7 +147,17 @@ export function useStepCounter(userId, initialStepLog) {
     return today;
   }, [flushSync]);
 
-  // Reiniciar estado completo y cancelar envíos pendientes al cambiar de usuario.
+  useEffect(() => {
+    const nextGoal = Number(goalOverride ?? initialStepLog?.goal);
+    if (Number.isFinite(nextGoal) && nextGoal > 0) {
+      const rounded = Math.round(nextGoal);
+      if (rounded !== goalRef.current) {
+        goalRef.current = rounded;
+        setGoal(rounded);
+      }
+    }
+  }, [goalOverride, initialStepLog?.goal]);
+
   useEffect(() => {
     clearPendingSync();
     hydratedDateRef.current = null;
@@ -154,6 +165,7 @@ export function useStepCounter(userId, initialStepLog) {
     baseStepsRef.current = 0;
     sessionStepsRef.current = 0;
     latestStepsRef.current = 0;
+    pendingMinStepsRef.current = 0;
     lastHardwareStepsRef.current = 0;
     goalRef.current = DEFAULT_STEP_GOAL;
     hardwareConfirmedRef.current = false;
@@ -165,30 +177,52 @@ export function useStepCounter(userId, initialStepLog) {
     setSyncError('');
   }, [userId, clearPendingSync]);
 
-  // Hidrata una sola vez por día desde el dashboard inicial.
   useEffect(() => {
     if (!userId || initialStepLog === undefined) return;
     const today = getLocalDateString();
-    if (hydratedDateRef.current === today) return;
+
+    if (hydratedDateRef.current === today) {
+      if (initialStepLog && initialStepLog.step_date === today) {
+        const serverSteps = Math.max(0, Math.round(Number(initialStepLog.steps || 0)));
+        if (serverSteps > latestStepsRef.current) {
+          baseStepsRef.current = Math.max(0, serverSteps - sessionStepsRef.current);
+          latestStepsRef.current = serverSteps;
+          setSteps(serverSteps);
+        }
+      }
+      return;
+    }
 
     hydratedDateRef.current = today;
     activeDateRef.current = today;
 
-    if (initialStepLog && initialStepLog.step_date === today) {
-      const savedSteps = Number(initialStepLog.steps || 0);
-      baseStepsRef.current = savedSteps;
-      const merged = savedSteps + sessionStepsRef.current;
+    const savedSteps =
+      initialStepLog && initialStepLog.step_date === today
+        ? Math.max(0, Math.round(Number(initialStepLog.steps || 0)))
+        : 0;
+    baseStepsRef.current = savedSteps;
+    let merged = savedSteps + sessionStepsRef.current;
+
+    if (pendingMinStepsRef.current > merged) {
+      merged = pendingMinStepsRef.current;
+      baseStepsRef.current = Math.max(0, merged - sessionStepsRef.current);
+      pendingMinStepsRef.current = 0;
       latestStepsRef.current = merged;
       setSteps(merged);
-
-      if (Number(initialStepLog.goal) > 0) {
-        goalRef.current = Number(initialStepLog.goal);
-        setGoal(Number(initialStepLog.goal));
-      }
+      scheduleSyncToBackend(merged);
+    } else {
+      pendingMinStepsRef.current = 0;
+      latestStepsRef.current = merged;
+      setSteps(merged);
     }
-  }, [userId, initialStepLog]);
 
-  // Modo independiente si el hook se usa sin initialStepLog.
+    const logGoal = Number(goalOverride ?? initialStepLog?.goal);
+    if (Number.isFinite(logGoal) && logGoal > 0) {
+      goalRef.current = Math.round(logGoal);
+      setGoal(Math.round(logGoal));
+    }
+  }, [userId, initialStepLog, goalOverride, scheduleSyncToBackend]);
+
   useEffect(() => {
     if (!userId || initialStepLog !== undefined) return;
     let isMounted = true;
@@ -201,15 +235,27 @@ export function useStepCounter(userId, initialStepLog) {
 
         hydratedDateRef.current = today;
         const savedLog = response?.data?.[0];
-        const savedSteps = Number(savedLog?.steps || 0);
+        const savedSteps = Math.max(0, Math.round(Number(savedLog?.steps || 0)));
         baseStepsRef.current = savedSteps;
-        const merged = savedSteps + sessionStepsRef.current;
-        latestStepsRef.current = merged;
-        setSteps(merged);
+        let merged = savedSteps + sessionStepsRef.current;
 
-        if (Number(savedLog?.goal) > 0) {
-          goalRef.current = Number(savedLog.goal);
-          setGoal(Number(savedLog.goal));
+        if (pendingMinStepsRef.current > merged) {
+          merged = pendingMinStepsRef.current;
+          baseStepsRef.current = Math.max(0, merged - sessionStepsRef.current);
+          pendingMinStepsRef.current = 0;
+          latestStepsRef.current = merged;
+          setSteps(merged);
+          scheduleSyncToBackend(merged);
+        } else {
+          pendingMinStepsRef.current = 0;
+          latestStepsRef.current = merged;
+          setSteps(merged);
+        }
+
+        const logGoal = Number(goalOverride ?? savedLog?.goal);
+        if (Number.isFinite(logGoal) && logGoal > 0) {
+          goalRef.current = Math.round(logGoal);
+          setGoal(Math.round(logGoal));
         }
       } catch (error) {
         if (isMounted) setSyncError(error.message || 'No se pudieron cargar tus pasos.');
@@ -220,7 +266,7 @@ export function useStepCounter(userId, initialStepLog) {
     return () => {
       isMounted = false;
     };
-  }, [userId, initialStepLog]);
+  }, [userId, initialStepLog, goalOverride, scheduleSyncToBackend]);
 
   const attachHardwareWatcher = useCallback(async () => {
     if (pedometerSubRef.current || Platform.OS === 'web') return;
@@ -252,7 +298,6 @@ export function useStepCounter(userId, initialStepLog) {
     });
   }, [ensureCurrentDate, scheduleSyncToBackend]);
 
-  // Guardar pasos al pasar a segundo plano y re-verificar permiso al regresar de Ajustes.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', async (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
@@ -280,7 +325,6 @@ export function useStepCounter(userId, initialStepLog) {
             await attachHardwareWatcher();
           }
         } catch {
-          // Sin cambios; el acelerómetro mantiene el respaldo.
         } finally {
           checkingPermRef.current = false;
         }
@@ -289,7 +333,6 @@ export function useStepCounter(userId, initialStepLog) {
     return () => subscription.remove();
   }, [flushSync, ensureCurrentDate, attachHardwareWatcher]);
 
-  // Inicializar sensores de movimiento.
   useEffect(() => {
     let accelSub = null;
     let fallbackTimer = null;
@@ -382,7 +425,6 @@ export function useStepCounter(userId, initialStepLog) {
 
         await attachHardwareWatcher();
       } catch {
-        // El acelerómetro sigue funcionando como respaldo.
       }
     };
 
@@ -406,17 +448,24 @@ export function useStepCounter(userId, initialStepLog) {
     };
   }, [userId, ensureCurrentDate, scheduleSyncToBackend, attachHardwareWatcher, clearPendingSync]);
 
-  const addManualSteps = useCallback(
-    (amount) => {
+  const syncStepsAtLeast = useCallback(
+    (targetSteps) => {
+      const target = Math.max(0, Math.round(Number(targetSteps || 0)));
+      if (target <= 0) return;
+
       const today = ensureCurrentDate();
       if (hydratedDateRef.current !== today) {
-        setSyncError('Espera a que se carguen tus pasos de hoy antes de sumar manualmente.');
+        pendingMinStepsRef.current = Math.max(pendingMinStepsRef.current, target);
         return;
       }
-      baseStepsRef.current = Math.max(0, baseStepsRef.current + amount);
-      const total = baseStepsRef.current + sessionStepsRef.current;
-      setSteps(total);
-      scheduleSyncToBackend(total);
+
+      const currentTotal = baseStepsRef.current + sessionStepsRef.current;
+      if (target <= currentTotal) return;
+
+      baseStepsRef.current = Math.max(0, target - sessionStepsRef.current);
+      latestStepsRef.current = target;
+      setSteps(target);
+      scheduleSyncToBackend(target);
     },
     [ensureCurrentDate, scheduleSyncToBackend]
   );
@@ -426,8 +475,8 @@ export function useStepCounter(userId, initialStepLog) {
   }, []);
 
   const safeGoal = goal > 0 ? goal : DEFAULT_STEP_GOAL;
-  const distanceKm = Number((steps * 0.00075).toFixed(2));
-  const caloriesBurned = Math.round(steps * 0.04);
+  const distanceKm = stepsToKm(steps);
+  const caloriesBurned = stepsToKcal(steps);
   const progressPercent = Math.min(100, Math.round((steps / safeGoal) * 100));
 
   return {
@@ -441,7 +490,7 @@ export function useStepCounter(userId, initialStepLog) {
     permissionDenied,
     sensorError,
     syncError,
-    addManualSteps,
+    syncStepsAtLeast,
     openDeviceSettings,
   };
 }

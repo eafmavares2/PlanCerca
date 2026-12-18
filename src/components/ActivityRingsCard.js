@@ -2,12 +2,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
 import { DEFAULT_GOALS } from '../data/fitness-sections';
+import { CARD_SURFACE, COLORS, RADIUS, TEXT_SIZE } from '../theme/theme';
 import { formatNumber } from '../utils/format';
 
 const RINGS_CONFIG = [
-  { key: 'steps', radius: 74, strokeWidth: 12, color: '#00E676', trackColor: '#163022' },
-  { key: 'water', radius: 58, strokeWidth: 12, color: '#38BDF8', trackColor: '#152A38' },
-  { key: 'active', radius: 42, strokeWidth: 12, color: '#FF9800', trackColor: '#332412' },
+  { key: 'steps', radius: 68, strokeWidth: 11, color: COLORS.accent, trackColor: '#152A1F' },
+  { key: 'water', radius: 53, strokeWidth: 11, color: COLORS.blue, trackColor: '#142633' },
+  { key: 'active', radius: 38, strokeWidth: 11, color: COLORS.orange, trackColor: '#2E2212' },
 ];
 
 export function ActivityRingsCard({
@@ -19,15 +20,19 @@ export function ActivityRingsCard({
   activeGoal = DEFAULT_GOALS.activeMinutes,
   distanceKm = 0,
   totalCalories = 0,
-  onAddManualSteps,
+  syncedFromCardio = false,
   onOpenCardio,
 }) {
-  const size = 172;
+  const size = 160;
   const center = size / 2;
 
   const safeStepGoal = stepGoal > 0 ? stepGoal : 1;
   const safeWaterGoal = waterGoal > 0 ? waterGoal : 1;
   const safeActiveGoal = activeGoal > 0 ? activeGoal : 1;
+
+  const stepPct = Math.min(100, Math.round((steps / safeStepGoal) * 100));
+  const waterPct = Math.min(100, Math.round((waterMl / safeWaterGoal) * 100));
+  const activePct = Math.min(100, Math.round((activeMinutes / safeActiveGoal) * 100));
 
   const progressByKey = {
     steps: Math.min(1, Math.max(0, steps / safeStepGoal)),
@@ -36,30 +41,29 @@ export function ActivityRingsCard({
   };
 
   return (
-    <View style={styles.card}>
+    <TouchableOpacity
+      style={styles.card}
+      activeOpacity={onOpenCardio ? 0.85 : 1}
+      onPress={onOpenCardio}
+      disabled={!onOpenCardio}
+      accessibilityRole={onOpenCardio ? 'button' : 'none'}
+      accessibilityLabel="Ver actividad y pasos en Cardio"
+    >
       <View style={styles.headerRow}>
-        <Text style={styles.cardTitle}>Actividad de hoy</Text>
-        <View style={styles.headerActions}>
-          {onAddManualSteps ? (
-            <TouchableOpacity
-              style={styles.stepBtn}
-              onPress={() => onAddManualSteps(250)}
-              accessibilityRole="button"
-              accessibilityLabel="Sumar 250 pasos manualmente"
-            >
-              <Ionicons name="add" size={14} color="#121212" />
-              <Text style={styles.stepBtnText}>250 pasos</Text>
-            </TouchableOpacity>
+        <View>
+          <Text style={styles.cardTitle}>Actividad de hoy</Text>
+          {syncedFromCardio ? (
+            <Text style={styles.syncHint}>Sincronizado con sesiones de cardio</Text>
           ) : null}
+        </View>
+        <View style={styles.headerRight}>
+          <View style={[styles.pctBadge, stepPct >= 100 && styles.pctBadgeDone]}>
+            <Text style={[styles.pctText, stepPct >= 100 && styles.pctTextDone]}>
+              {stepPct >= 100 ? 'Meta lograda' : `${stepPct}% pasos`}
+            </Text>
+          </View>
           {onOpenCardio ? (
-            <TouchableOpacity
-              style={styles.detailBtn}
-              onPress={onOpenCardio}
-              accessibilityRole="button"
-              accessibilityLabel="Abrir sección Cardio"
-            >
-              <Ionicons name="chevron-forward" size={16} color="#9AE6B4" />
-            </TouchableOpacity>
+            <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
           ) : null}
         </View>
       </View>
@@ -111,8 +115,9 @@ export function ActivityRingsCard({
         <View style={styles.legendColumn}>
           <View style={styles.legendItem}>
             <View style={styles.legendHeader}>
-              <View style={[styles.dot, { backgroundColor: '#00E676' }]} />
+              <View style={[styles.dot, { backgroundColor: COLORS.accent }]} />
               <Text style={styles.legendTitle}>Pasos</Text>
+              <Text style={[styles.legendPct, { color: COLORS.accent }]}>{stepPct}%</Text>
             </View>
             <Text style={styles.legendValue}>
               {formatNumber(steps)}{' '}
@@ -122,8 +127,9 @@ export function ActivityRingsCard({
 
           <View style={styles.legendItem}>
             <View style={styles.legendHeader}>
-              <View style={[styles.dot, { backgroundColor: '#38BDF8' }]} />
-              <Text style={styles.legendTitle}>Hidratación</Text>
+              <View style={[styles.dot, { backgroundColor: COLORS.blue }]} />
+              <Text style={styles.legendTitle}>Agua</Text>
+              <Text style={[styles.legendPct, { color: COLORS.blue }]}>{waterPct}%</Text>
             </View>
             <Text style={styles.legendValue}>
               {formatNumber(waterMl)}{' '}
@@ -133,8 +139,9 @@ export function ActivityRingsCard({
 
           <View style={styles.legendItem}>
             <View style={styles.legendHeader}>
-              <View style={[styles.dot, { backgroundColor: '#FF9800' }]} />
-              <Text style={styles.legendTitle}>Actividad</Text>
+              <View style={[styles.dot, { backgroundColor: COLORS.orange }]} />
+              <Text style={styles.legendTitle}>Activo</Text>
+              <Text style={[styles.legendPct, { color: COLORS.orange }]}>{activePct}%</Text>
             </View>
             <Text style={styles.legendValue}>
               {formatNumber(activeMinutes)}{' '}
@@ -147,77 +154,73 @@ export function ActivityRingsCard({
       <View style={styles.bottomMetrics}>
         <View style={styles.metricCol}>
           <Text style={styles.metricNumber}>{formatNumber(totalCalories)}</Text>
-          <Text style={styles.metricLabel}>Cal</Text>
+          <Text style={styles.metricLabel}>kcal quemadas</Text>
         </View>
         <View style={styles.metricDivider} />
         <View style={styles.metricCol}>
-          <Text style={styles.metricNumber}>{distanceKm}</Text>
-          <Text style={styles.metricLabel}>km</Text>
+          <Text style={styles.metricNumber}>{distanceKm} km</Text>
+          <Text style={styles.metricLabel}>distancia hoy</Text>
         </View>
         <View style={styles.metricDivider} />
         <View style={styles.metricCol}>
           <Text style={styles.metricNumber}>
-            {Math.min(100, Math.round((steps / safeStepGoal) * 100))}%
+            {formatNumber(Math.max(0, stepGoal - steps))}
           </Text>
-          <Text style={styles.metricLabel}>Meta pasos</Text>
+          <Text style={styles.metricLabel}>pasos restantes</Text>
         </View>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#1E1E1E',
-    borderColor: '#2B302D',
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 14,
+    ...CARD_SURFACE,
+    marginBottom: 12,
   },
-  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  cardTitle: { color: '#FFF', fontSize: 16, fontWeight: '700' },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stepBtn: {
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#00E676',
-    borderRadius: 6,
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  cardTitle: { color: COLORS.text, fontSize: TEXT_SIZE.title, fontWeight: '700' },
+  syncHint: { color: COLORS.accent, fontSize: 11, fontWeight: '600', marginTop: 2 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  pctBadge: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+    borderWidth: 1,
+    borderRadius: RADIUS.pill,
     paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingVertical: 3,
   },
-  stepBtnText: { color: '#121212', fontSize: 11, fontWeight: '700' },
-  detailBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 6,
-    backgroundColor: '#173326',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mainRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
-  ringContainer: { width: 172, height: 172, alignItems: 'center', justifyContent: 'center' },
+  pctBadgeDone: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
+  pctText: { color: COLORS.accent, fontSize: 11, fontWeight: '700' },
+  pctTextDone: { color: COLORS.textInverse },
+  mainRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  ringContainer: { width: 160, height: 160, alignItems: 'center', justifyContent: 'center' },
   centerOverlay: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
-  centerMainNumber: { color: '#00E676', fontSize: 18, fontWeight: '700' },
-  centerSubLabel: { color: '#AAA', fontSize: 11, fontWeight: '600' },
-  legendColumn: { flex: 1, gap: 12 },
+  centerMainNumber: { color: COLORS.text, fontSize: 18, fontWeight: '800' },
+  centerSubLabel: { color: COLORS.textMuted, fontSize: 10.5, fontWeight: '600' },
+  legendColumn: { flex: 1, gap: 11 },
   legendItem: { gap: 2 },
   legendHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  legendTitle: { color: '#AAA', fontSize: 12, fontWeight: '600' },
-  legendValue: { color: '#FFF', fontSize: 15, fontWeight: '700', paddingLeft: 14 },
-  legendGoal: { color: '#77858F', fontSize: 12, fontWeight: '600' },
+  legendTitle: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600', flex: 1 },
+  legendPct: { fontSize: 11, fontWeight: '700' },
+  legendValue: { color: COLORS.text, fontSize: 14, fontWeight: '700', paddingLeft: 14 },
+  legendGoal: { color: COLORS.textMuted, fontSize: 11.5, fontWeight: '500' },
   bottomMetrics: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 16,
+    marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#2B302D',
+    borderTopColor: COLORS.border,
   },
   metricCol: { flex: 1, alignItems: 'center' },
-  metricNumber: { color: '#FFF', fontSize: 16, fontWeight: '700' },
-  metricLabel: { color: '#88938C', fontSize: 11, marginTop: 2 },
-  metricDivider: { width: 1, height: 24, backgroundColor: '#2B302D' },
+  metricNumber: { color: COLORS.text, fontSize: 15, fontWeight: '800' },
+  metricLabel: { color: COLORS.textMuted, fontSize: 10.5, marginTop: 2 },
+  metricDivider: { width: 1, height: 24, backgroundColor: COLORS.border },
 });

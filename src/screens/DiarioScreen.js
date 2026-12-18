@@ -36,6 +36,11 @@ import {
     formatTimeEs,
     getDayKey,
 } from '../utils/activityClassifier';
+import {
+    cancelarNotificacion,
+    notificarAhora,
+    notificarUnaVez,
+} from '../utils/notificaciones';
 
 const clampRatio = (value) => {
   const num = Number(value);
@@ -120,10 +125,15 @@ export function DiarioScreen({
 
   const fgWatcherRef = useRef(null);
   const onSessionsChangeRef = useRef(onSessionsChange);
+  const activeSessionRef = useRef(null);
 
   useEffect(() => {
     onSessionsChangeRef.current = onSessionsChange;
   }, [onSessionsChange]);
+
+  useEffect(() => {
+    activeSessionRef.current = activeSession;
+  }, [activeSession]);
 
   const syncData = useCallback(async ({ forceFlush = false } = {}) => {
     setSyncing(true);
@@ -134,9 +144,19 @@ export function DiarioScreen({
       ]);
       const list = Array.isArray(updated) && updated.length ? updated : await loadDiarySessions();
       const safeList = Array.isArray(list) ? list : [];
+      const teniaActiva = Boolean(activeSessionRef.current);
       setSessions(safeList);
       setActiveSession(live || null);
       setTracking(status || { supported: false, running: false, savedEnabled: false });
+      if (forceFlush && teniaActiva && !live && safeList.length > 0) {
+        const masReciente = safeList[0];
+        notificarAhora({
+          id: 'actividad-guardada',
+          titulo: 'Sesión guardada en el Diario',
+          cuerpo: `${masReciente.title}: ${masReciente.durationMin || 0} min · ${masReciente.distanceKm || 0} km.`,
+          data: { pantalla: 'diary' },
+        }).catch(() => {});
+      }
       onSessionsChangeRef.current?.(safeList);
     } catch (error) {
       showMessage('Error de sincronización', error?.message || 'No se pudo actualizar el Diario.');
@@ -173,6 +193,12 @@ export function DiarioScreen({
       const res = await enableAutoTracking();
       if (res?.ok) {
         setTracking((prev) => ({ ...prev, running: true, savedEnabled: true }));
+        notificarAhora({
+          id: 'tracking-auto',
+          titulo: 'Registro automático activo',
+          cuerpo: 'FitYav detectará tus caminatas y recorridos en bicicleta.',
+          data: { pantalla: 'diary' },
+        }).catch(() => {});
         return;
       }
 
@@ -252,12 +278,26 @@ export function DiarioScreen({
     };
   }, [sessions, todayKey, todaySteps]);
 
+  useEffect(() => {
+    if (!pendingSession?.id) return;
+    const label =
+      ACTIVITY_META[pendingSession.type]?.shortLabel || 'actividad';
+    notificarUnaVez({
+      clave: `diario-pendiente-${pendingSession.id}`,
+      id: 'actividad-pendiente',
+      titulo: 'Actividad detectada',
+      cuerpo: `Detectamos ${label} (${pendingSession.durationMin || 0} min). Entra al Diario para confirmarla.`,
+      data: { pantalla: 'diary' },
+    }).catch(() => {});
+  }, [pendingSession]);
+
   const handleConfirmPending = async (id) => {
     try {
       const next = await confirmSession(id);
       const safeList = Array.isArray(next) ? next : [];
       setSessions(safeList);
       onSessionsChangeRef.current?.(safeList);
+      await cancelarNotificacion('actividad-pendiente');
     } catch (error) {
       showMessage('Error', error?.message || 'No se pudo confirmar la sesión.');
     }
@@ -270,6 +310,9 @@ export function DiarioScreen({
       setSessions(safeList);
       setSelectedSession(null);
       onSessionsChangeRef.current?.(safeList);
+      if (pendingSession?.id === id) {
+        await cancelarNotificacion('actividad-pendiente');
+      }
     } catch (error) {
       showMessage('Error', error?.message || 'No se pudo actualizar el tipo de actividad.');
     }
@@ -321,6 +364,14 @@ export function DiarioScreen({
       setManualKm('');
       setManualMinutes('20');
       onSessionsChangeRef.current?.(safeList);
+      const meta =
+        ACTIVITY_META[manualType] || ACTIVITY_META.walking;
+      notificarAhora({
+        id: 'actividad-guardada',
+        titulo: 'Actividad registrada',
+        cuerpo: `${meta.label}: ${mins} min${distanceKm > 0 ? ` · ${distanceKm} km` : ''}.`,
+        data: { pantalla: 'diary' },
+      }).catch(() => {});
     } catch (error) {
       showMessage('Error', error?.message || 'No se pudo guardar la actividad.');
     }

@@ -56,6 +56,16 @@ export const formatShortLocalDate = (
   return `${day}/${month}`;
 };
 
+export const formatReadableDate = (dateValue = new Date()) => {
+  const parsed = parseDateSafe(dateValue) || new Date();
+  const formatted = parsed.toLocaleDateString('es-EC', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1).replace(/\./g, '');
+};
+
 export const formatNumber = (value, decimals = null) => {
   const num = Number(value ?? 0);
   if (!Number.isFinite(num)) return '0';
@@ -117,4 +127,28 @@ export const showAlert = (title, message, onOk, buttonText = 'Aceptar') => {
   }
 
   Alert.alert(title, message, [{ text: buttonText, onPress: onOk }]);
+};
+
+export const showConfirm = (
+  title,
+  message,
+  onConfirm,
+  { confirmText = 'Confirmar', cancelText = 'Cancelar', destructive = false } = {}
+) => {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      const accepted = window.confirm(title ? `${title}\n\n${message}` : String(message || ''));
+      if (accepted && typeof onConfirm === 'function') onConfirm();
+    }
+    return;
+  }
+
+  Alert.alert(title, message, [
+    { text: cancelText, style: 'cancel' },
+    {
+      text: confirmText,
+      style: destructive ? 'destructive' : 'default',
+      onPress: onConfirm,
+    },
+  ]);
 };

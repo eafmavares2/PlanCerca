@@ -1,32 +1,34 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { DEFAULT_GOALS } from '../data/fitness-sections';
+import { COLORS, RADIUS } from '../theme/theme';
 import { formatNumber } from '../utils/format';
 
 export function PedometerCard({
-  steps,
-  goal,
-  distanceKm,
-  caloriesBurned,
-  progressPercent,
+  steps = 0,
+  goal = DEFAULT_GOALS.steps,
+  distanceKm = 0,
+  caloriesBurned = 0,
+  progressPercent = 0,
   sensorMode,
   sensorError,
   syncError,
   permissionDenied,
-  onAddManualSteps,
+  syncedFromCardio = false,
   onOpenSettings,
   compact = false,
   onOpenCardio,
 }) {
   const safeGoal = goal > 0 ? goal : DEFAULT_GOALS.steps;
+  const safePercent = Math.min(100, Math.max(0, Math.round(Number(progressPercent || 0))));
 
   const getSensorLabel = () => {
     if (sensorMode === 'checking') return 'Iniciando sensores de movimiento...';
-    if (sensorMode === 'hardware') return 'Podómetro activo (mientras la app está abierta)';
-    if (sensorMode === 'accelerometer') return 'Acelerómetro activo (mientras la app está abierta)';
-    if (Platform.OS === 'web') return 'Modo manual (navegador web)';
+    if (sensorMode === 'hardware') return 'Podómetro del teléfono activo';
+    if (sensorMode === 'accelerometer') return 'Acelerómetro activo (app abierta)';
+    if (Platform.OS === 'web') return 'Sincronizado con tus registros diarios';
     if (permissionDenied) return 'Permiso de actividad física desactivado';
-    return sensorError || 'Modo manual activo';
+    return sensorError || 'Sincronizado con tu registro diario';
   };
 
   return (
@@ -34,10 +36,10 @@ export function PedometerCard({
       <View style={styles.topRow}>
         <View style={styles.titleGroup}>
           <View style={styles.iconBox}>
-            <Ionicons name="footsteps-outline" size={20} color="#d700e6" />
+            <Ionicons name="footsteps-outline" size={20} color={COLORS.accent} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Podómetro diario</Text>
+            <Text style={styles.title}>Pasos diarios</Text>
             <Text style={styles.sensorStatus}>{getSensorLabel()}</Text>
           </View>
         </View>
@@ -52,17 +54,22 @@ export function PedometerCard({
             <Text style={styles.linkBadgeText}>Ver Cardio</Text>
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity
-            style={styles.manualBtn}
-            onPress={() => onAddManualSteps(250)}
-            accessibilityRole="button"
-            accessibilityLabel="Sumar 250 pasos manualmente"
-          >
-            <Ionicons name="add" size={14} color="#121212" />
-            <Text style={styles.manualBtnText}>250 pasos</Text>
-          </TouchableOpacity>
+          <View style={[styles.statusBadge, safePercent >= 100 && styles.statusBadgeDone]}>
+            <Text style={[styles.statusBadgeText, safePercent >= 100 && styles.statusBadgeTextDone]}>
+              {safePercent}%
+            </Text>
+          </View>
         )}
       </View>
+
+      {syncedFromCardio ? (
+        <View style={styles.syncPill}>
+          <Ionicons name="sync-outline" size={13} color={COLORS.accent} />
+          <Text style={styles.syncPillText}>
+            Incluye pasos estimados de tus sesiones de hoy
+          </Text>
+        </View>
+      ) : null}
 
       {permissionDenied && onOpenSettings ? (
         <TouchableOpacity
@@ -71,7 +78,7 @@ export function PedometerCard({
           accessibilityRole="button"
           accessibilityLabel="Abrir ajustes del dispositivo"
         >
-          <Ionicons name="settings-outline" size={15} color="#FFD166" />
+          <Ionicons name="settings-outline" size={15} color={COLORS.amber} />
           <Text style={styles.permissionText}>
             Activa el permiso de actividad física en Ajustes
           </Text>
@@ -86,19 +93,17 @@ export function PedometerCard({
 
       <View style={styles.counterRow}>
         <Text style={styles.stepsNumber}>{formatNumber(steps)}</Text>
-        <Text style={styles.stepsGoal}>
-          / {formatNumber(safeGoal)} pasos ({progressPercent}%)
-        </Text>
+        <Text style={styles.stepsGoal}>/ {formatNumber(safeGoal)} pasos</Text>
       </View>
 
       <View style={styles.progressTrack}>
-        <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />
+        <View style={[styles.progressFill, { width: `${safePercent}%` }]} />
       </View>
 
       <View style={styles.metricsRow}>
         <View style={styles.metricItem}>
           <Text style={styles.metricValue}>{distanceKm} km</Text>
-          <Text style={styles.metricLabel}>Distancia est.</Text>
+          <Text style={styles.metricLabel}>Distancia</Text>
         </View>
         <View style={styles.divider} />
         <View style={styles.metricItem}>
@@ -117,66 +122,97 @@ export function PedometerCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#1E1E1E',
-    borderColor: '#2E3531',
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 12,
-    padding: 15,
-    marginBottom: 14,
+    borderRadius: RADIUS.lg,
+    padding: 16,
+    marginBottom: 12,
   },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   titleGroup: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   iconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 8,
-    backgroundColor: '#173326',
+    width: 40,
+    height: 40,
+    borderRadius: RADIUS.sm + 2,
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { color: '#FFF', fontSize: 15, fontWeight: '700' },
-  sensorStatus: { color: '#9AE6B4', fontSize: 11, marginTop: 2 },
+  title: { color: COLORS.text, fontSize: 15, fontWeight: '700' },
+  sensorStatus: { color: COLORS.textMuted, fontSize: 11.5, marginTop: 2 },
+  statusBadge: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+    borderWidth: 1,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  statusBadgeDone: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
+  statusBadgeText: { color: COLORS.accent, fontSize: 12, fontWeight: '800' },
+  statusBadgeTextDone: { color: COLORS.textInverse },
+  syncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: 10,
+  },
+  syncPillText: { color: '#9AE6B4', fontSize: 11.5, fontWeight: '600', flex: 1 },
   permissionBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#332914',
-    borderColor: '#665022',
+    backgroundColor: COLORS.amberSoft,
+    borderColor: COLORS.amberBorder,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: RADIUS.sm,
     paddingHorizontal: 10,
     paddingVertical: 8,
     marginTop: 10,
   },
-  permissionText: { color: '#FFD166', fontSize: 12, fontWeight: '600', flex: 1 },
-  syncWarning: { color: '#FF8A80', fontSize: 11, marginTop: 8 },
-  linkBadge: { backgroundColor: '#173326', borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6 },
-  linkBadgeText: { color: '#00E676', fontSize: 11, fontWeight: '700' },
-  manualBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#00E676',
-    borderRadius: 6,
-    paddingHorizontal: 9,
+  permissionText: { color: COLORS.amber, fontSize: 12, fontWeight: '600', flex: 1 },
+  syncWarning: { color: COLORS.dangerText, fontSize: 11.5, marginTop: 8 },
+  linkBadge: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  manualBtnText: { color: '#121212', fontSize: 11, fontWeight: '700' },
+  linkBadgeText: { color: COLORS.accent, fontSize: 11.5, fontWeight: '700' },
   counterRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 14 },
-  stepsNumber: { color: '#FFF', fontSize: 28, fontWeight: '700' },
-  stepsGoal: { color: '#AAA', fontSize: 13 },
-  progressTrack: { height: 8, backgroundColor: '#121412', borderRadius: 4, overflow: 'hidden', marginTop: 10 },
-  progressFill: { height: '100%', backgroundColor: '#00E676', borderRadius: 4 },
+  stepsNumber: { color: COLORS.text, fontSize: 30, fontWeight: '800' },
+  stepsGoal: { color: COLORS.textMuted, fontSize: 13.5, fontWeight: '600' },
+  progressTrack: {
+    height: 9,
+    backgroundColor: COLORS.surfaceInput,
+    borderColor: COLORS.border,
+    borderWidth: 1,
+    borderRadius: RADIUS.pill,
+    overflow: 'hidden',
+    marginTop: 10,
+  },
+  progressFill: { height: '100%', backgroundColor: COLORS.accent, borderRadius: RADIUS.pill },
   metricsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#2B302D',
+    borderTopColor: COLORS.border,
   },
   metricItem: { flex: 1, alignItems: 'center' },
-  metricValue: { color: '#FFF', fontSize: 14, fontWeight: '700' },
-  metricLabel: { color: '#88938C', fontSize: 11, marginTop: 2 },
-  divider: { width: 1, height: 24, backgroundColor: '#2B302D' },
+  metricValue: { color: COLORS.text, fontSize: 14, fontWeight: '800' },
+  metricLabel: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
+  divider: { width: 1, height: 24, backgroundColor: COLORS.border },
 });

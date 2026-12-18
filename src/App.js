@@ -16,6 +16,7 @@ import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
 import ProfileScreen from './screens/ProfileScreen';
 import RegisterScreen from './screens/RegisterScreen';
+import { cancelarTodasNotificaciones } from './utils/notificaciones';
 
 const Stack = createNativeStackNavigator();
 
@@ -41,6 +42,7 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     try {
+      await cancelarTodasNotificaciones();
       await clearSession();
     } catch (error) {
       console.error('Error al cerrar sesión:', error);
@@ -110,7 +112,7 @@ export default function App() {
               <>
                 <Stack.Screen name="Home">
                   {(props) => (
-                    <HomeScreen {...props} session={session} onLogout={handleLogout} />
+                    <HomeScreen {...props} session={session} />
                   )}
                 </Stack.Screen>
                 <Stack.Screen name="Profile">

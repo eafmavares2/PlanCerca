@@ -1,0 +1,22 @@
+{
+  "cli": {
+    "version": ">= 14.0.0"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://library-charges-frequently-talked.trycloudflare.com/api",
+        "EXPO_PUBLIC_INACTIVITY_TIMEOUT_MS": "300000"
+      }
+    },
+    "production": {}
+  }
+}

@@ -1,4 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  deleteSecureItem,
+  getSecureItem,
+  setSecureItem,
+} from './secureStorage';
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL || '').trim().replace(/\/+$/, '');
 const REQUEST_TIMEOUT_MS = 12000;
@@ -27,16 +32,15 @@ const ensureApiUrl = () => {
 };
 
 const persistSessionInternal = async ({ access_token, refresh_token, user }) => {
-  const pairs = [];
-  if (access_token) pairs.push([TOKEN_KEY, access_token]);
-  if (refresh_token) pairs.push([REFRESH_TOKEN_KEY, refresh_token]);
-  if (user) pairs.push([USER_KEY, JSON.stringify(user)]);
-
-  if (pairs.length > 0) {
-    await AsyncStorage.multiSet(pairs);
+  if (access_token) await setSecureItem(TOKEN_KEY, access_token);
+  if (refresh_token) {
+    await setSecureItem(REFRESH_TOKEN_KEY, refresh_token);
   }
   if (!refresh_token) {
-    await AsyncStorage.removeItem(REFRESH_TOKEN_KEY);
+    await deleteSecureItem(REFRESH_TOKEN_KEY);
+  }
+  if (user) {
+    await AsyncStorage.setItem(USER_KEY, JSON.stringify(user));
   }
   activeSessionFlag = Boolean(access_token);
 };
@@ -73,18 +77,21 @@ export const updateStoredUser = async (partialUser = {}) => {
 };
 
 export const getStoredSession = async () => {
-  const values = await AsyncStorage.multiGet([TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY]);
-  const map = Object.fromEntries(values);
-  if (!map[TOKEN_KEY] || !map[USER_KEY]) {
+  const [accessToken, refreshToken, rawUser] = await Promise.all([
+    getSecureItem(TOKEN_KEY),
+    getSecureItem(REFRESH_TOKEN_KEY),
+    AsyncStorage.getItem(USER_KEY),
+  ]);
+  if (!accessToken || !rawUser) {
     activeSessionFlag = false;
     return null;
   }
   try {
-    const parsedUser = JSON.parse(map[USER_KEY]);
+    const parsedUser = JSON.parse(rawUser);
     activeSessionFlag = true;
     return {
-      access_token: map[TOKEN_KEY],
-      refresh_token: map[REFRESH_TOKEN_KEY] || null,
+      access_token: accessToken,
+      refresh_token: refreshToken || null,
       user: parsedUser,
     };
   } catch {
@@ -96,20 +103,31 @@ export const getStoredSession = async () => {
 export const clearSession = async () => {
   sessionVersion += 1;
   activeSessionFlag = false;
-  await AsyncStorage.multiRemove([TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY]);
+  await Promise.all([
+    deleteSecureItem(TOKEN_KEY),
+    deleteSecureItem(REFRESH_TOKEN_KEY),
+    AsyncStorage.removeItem(USER_KEY),
+  ]);
 };
 
-const fetchWithTimeout = async (url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) => {
+const fetchWithTimeout = async (
+  url,
+  options = {},
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  fetchImpl = fetch
+) => {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetchImpl(url, { ...options, signal: controller.signal });
   } catch (error) {
     if (error?.name === 'AbortError') {
       throw new Error('Tiempo de espera agotado al conectar con el servidor.');
     }
-    throw new Error('No se pudo conectar con el servidor. Verifica tu conexión.');
+    const detail = error?.message ? ` (${error.message})` : '';
+    console.warn('[API fetch error]', url, error);
+    throw new Error(`No se pudo conectar con el servidor.${detail}`);
   } finally {
     clearTimeout(timeoutId);
   }
@@ -144,7 +162,7 @@ const refreshAccessToken = async () => {
   const startedVersion = sessionVersion;
 
   refreshPromise = (async () => {
-    const refreshToken = await AsyncStorage.getItem(REFRESH_TOKEN_KEY);
+    const refreshToken = await getSecureItem(REFRESH_TOKEN_KEY);
     if (sessionVersion !== startedVersion) {
       throw new Error('La sesión cambió durante la renovación.');
     }
@@ -212,7 +230,7 @@ export const apiRequest = async (endpoint, method = 'GET', data = null, options 
 
   const headers = isFormData ? {} : { 'Content-Type': 'application/json' };
   if (!skipAuth) {
-    const token = await AsyncStorage.getItem(TOKEN_KEY);
+    const token = await getSecureItem(TOKEN_KEY);
     if (!token || requestVersion !== sessionVersion) {
       throw new Error('No hay una sesión activa.');
     }
@@ -260,6 +278,47 @@ export const apiRequest = async (endpoint, method = 'GET', data = null, options 
   return result;
 };
 
+const appendImageToFormData = async (formData, fieldName, asset, baseName = 'image') => {
+  const isDataUri = typeof asset.uri === 'string' && asset.uri.startsWith('data:');
+  const isBlobUri = typeof asset.uri === 'string' && asset.uri.startsWith('blob:');
+  const uriTail =
+    asset.uri && !isDataUri ? asset.uri.split('?')[0].split('/').pop() : '';
+  const rawName = asset.fileName || uriTail || `${baseName}.jpg`;
+  const lower = rawName.toLowerCase();
+
+  let mimeType = asset.mimeType || asset.file?.type || '';
+  if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+    if (lower.endsWith('.png')) mimeType = 'image/png';
+    else if (lower.endsWith('.webp')) mimeType = 'image/webp';
+    else mimeType = 'image/jpeg';
+  }
+
+  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+  const fileName = lower.match(/\.(jpe?g|png|webp)$/) ? rawName : `${baseName}.${ext}`;
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    if (asset.file) {
+      formData.append(fieldName, asset.file, fileName);
+    } else if (isBlobUri || isDataUri) {
+      const blob = await (await fetch(asset.uri)).blob();
+      formData.append(fieldName, blob, fileName);
+    } else {
+      formData.append(fieldName, {
+        uri: asset.uri,
+        name: fileName,
+        type: mimeType,
+      });
+    }
+  } else {
+    formData.append(fieldName, {
+      uri: asset.uri,
+      name: fileName,
+      type: mimeType,
+    });
+  }
+};
+
 export const iniciarSesion = (email, password) =>
   apiRequest('/auth/login', 'POST', { email, password }, { skipAuth: true });
 
@@ -286,6 +345,24 @@ export const actualizarRegistro = (tabla, id, datos) =>
 export const eliminarRegistro = (tabla, id) =>
   apiRequest(`/records/${tabla}/${id}`, 'DELETE');
 
+export const obtenerCatalogoAlimentos = () =>
+  obtenerRegistros('food_catalog', { limit: 500 });
+
+export const crearAlimentoCatalogo = (datos) =>
+  crearRegistro('food_catalog', datos);
+
+export const actualizarAlimentoCatalogo = (id, datos) =>
+  actualizarRegistro('food_catalog', id, datos);
+
+export const eliminarAlimentoCatalogo = (id) =>
+  eliminarRegistro('food_catalog', id);
+
+export const analizarFotoComida = async (asset) => {
+  const formData = new FormData();
+  await appendImageToFormData(formData, 'photo', asset, 'meal');
+  return apiRequest('/records/nutrition/analyze-photo', 'POST', formData, { timeoutMs: 35000 });
+};
+
 export const obtenerPerfil = () => apiRequest('/profile');
 
 export const actualizarPerfil = (datos) => apiRequest('/profile', 'PUT', datos);
@@ -300,48 +377,21 @@ export const eliminarMedida = (id) =>
 
 export const subirAvatar = async (asset) => {
   const formData = new FormData();
-  const isDataUri = typeof asset.uri === 'string' && asset.uri.startsWith('data:');
-  const isBlobUri = typeof asset.uri === 'string' && asset.uri.startsWith('blob:');
-  const uriTail =
-    asset.uri && !isDataUri ? asset.uri.split('?')[0].split('/').pop() : '';
-  const rawName = asset.fileName || uriTail || 'avatar.jpg';
-  const lower = rawName.toLowerCase();
-
-  let mimeType = asset.mimeType || asset.file?.type || '';
-  if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
-    if (lower.endsWith('.png')) mimeType = 'image/png';
-    else if (lower.endsWith('.webp')) mimeType = 'image/webp';
-    else mimeType = 'image/jpeg';
-  }
-
-  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
-  const fileName = lower.match(/\.(jpe?g|png|webp)$/) ? rawName : `avatar.${ext}`;
-
-  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-    if (asset.file) {
-      formData.append('avatar', asset.file, fileName);
-    } else if (isBlobUri || isDataUri) {
-      const blob = await (await fetch(asset.uri)).blob();
-      formData.append('avatar', blob, fileName);
-    } else {
-      formData.append('avatar', {
-        uri: asset.uri,
-        name: fileName,
-        type: mimeType,
-      });
-    }
-  } else {
-    formData.append('avatar', {
-      uri: asset.uri,
-      name: fileName,
-      type: mimeType,
-    });
-  }
-
+  await appendImageToFormData(formData, 'avatar', asset, 'avatar');
   return apiRequest('/profile/avatar', 'POST', formData, { timeoutMs: 25000 });
 };
 
 export const eliminarAvatar = () => apiRequest('/profile/avatar', 'DELETE');
+
+export const cerrarSesionServidor = async () => {
+  const refreshToken = await getSecureItem(REFRESH_TOKEN_KEY);
+  if (!refreshToken) return;
+  try {
+    await apiRequest('/auth/logout', 'POST', { refresh_token: refreshToken });
+  } catch {}
+};
+
+export const buscarAlimentosCatalogo = (q = '') =>
+  obtenerRegistros('food_catalog', { q, limit: 100 });
 
 export default apiRequest;

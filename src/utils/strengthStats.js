@@ -245,7 +245,7 @@ export const getWeeklyActivity = (workouts = []) => {
   const jsDay = now.getDay();
   const mondayOffset = jsDay === 0 ? -6 : 1 - jsDay;
 
-  const labels = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+  const labels = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
   const days = labels.map((label, idx) => {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + mondayOffset + idx);
     const dateStr = getLocalDateString(d);

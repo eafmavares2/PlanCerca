@@ -94,7 +94,7 @@ export default function RegisterScreen({ navigation }) {
           keyboardShouldPersistTaps="handled"
         >
           <Text style={styles.title}>
-            Únete a Plan<Text style={styles.accent}>Cerca</Text>
+            Únete a Fit<Text style={styles.accent}>Yav</Text>
           </Text>
           <Text style={styles.subtitle}>
             Organiza tus entrenamientos, nutrición e hidratación.

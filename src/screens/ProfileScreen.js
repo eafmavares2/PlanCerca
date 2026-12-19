@@ -31,7 +31,6 @@ import {
 } from '../services/api';
 import {
   DEFAULT_NOTIF_PREFS,
-  cancelarTodasNotificaciones,
   guardarPreferenciasNotificaciones,
   inicializarNotificaciones,
   notificarAhora,
@@ -169,6 +168,7 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
@@ -683,6 +683,25 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
   };
 
   const confirmLogout = () => {
+    const performLogout = async () => {
+      if (loggingOut) return;
+      setLoggingOut(true);
+      try {
+        await onLogout?.();
+      } catch (error) {
+        console.error('No se pudo completar el cierre de sesión:', error);
+      } finally {
+        setLoggingOut(false);
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm('¿Seguro que deseas salir de tu cuenta en FitYav?')) {
+        void performLogout();
+      }
+      return;
+    }
+
     Alert.alert(
       'Cerrar sesión',
       '¿Seguro que deseas salir de tu cuenta en FitYav?',
@@ -691,10 +710,7 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
         {
           text: 'Salir',
           style: 'destructive',
-          onPress: async () => {
-            await cancelarTodasNotificaciones();
-            onLogout?.();
-          },
+          onPress: () => void performLogout(),
         },
       ]
     );
@@ -1149,9 +1165,19 @@ export default function ProfileScreen({ navigation, session, onLogout, onUserUpd
             </View>
 
             {/* Cerrar sesión */}
-            <TouchableOpacity style={styles.logoutBtn} onPress={confirmLogout}>
-              <Ionicons name="log-out-outline" size={18} color="#FF8A80" />
-              <Text style={styles.logoutBtnText}>Cerrar sesión</Text>
+            <TouchableOpacity
+              style={[styles.logoutBtn, loggingOut && { opacity: 0.6 }]}
+              onPress={confirmLogout}
+              disabled={loggingOut}
+            >
+              {loggingOut ? (
+                <ActivityIndicator size="small" color="#FF8A80" />
+              ) : (
+                <Ionicons name="log-out-outline" size={18} color="#FF8A80" />
+              )}
+              <Text style={styles.logoutBtnText}>
+                {loggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}
+              </Text>
             </TouchableOpacity>
           </ScrollView>
         )}

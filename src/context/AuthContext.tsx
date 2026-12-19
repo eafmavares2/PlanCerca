@@ -61,13 +61,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       stopTimer();
       try {
         if (reason === 'manual') {
-          await cerrarSesionServidor();
+          try {
+            await cerrarSesionServidor();
+          } catch (error) {
+            console.warn('No se pudo cerrar la sesión en el servidor:', error);
+          }
         }
-        await cancelarTodasNotificaciones();
-        await clearSession();
       } finally {
-        setLogoutReason(reason === 'manual' ? null : reason);
-        setSession(null);
+        try {
+          await cancelarTodasNotificaciones();
+        } catch (error) {
+          console.warn('No se pudieron cancelar las notificaciones:', error);
+        } finally {
+          try {
+            await clearSession();
+          } catch (error) {
+            console.error('No se pudo borrar la sesión local:', error);
+          } finally {
+            setLogoutReason(reason === 'manual' ? null : reason);
+            setSession(null);
+          }
+        }
       }
     },
     [stopTimer]
@@ -118,6 +132,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     getStoredSession()
       .then((saved: SessionData | null) => {
         if (mounted && saved) setSession(saved);
+      })
+      .catch((error: unknown) => {
+        console.error('No se pudo recuperar la sesión almacenada:', error);
+        if (mounted) setSession(null);
       })
       .finally(() => {
         if (mounted) setLoadingSession(false);

@@ -4,9 +4,8 @@ import {
   getSecureItem,
   setSecureItem,
 } from './secureStorage';
-
-const API_URL = (process.env.EXPO_PUBLIC_API_URL || '').trim().replace(/\/+$/, '');
-const REQUEST_TIMEOUT_MS = 12000;
+import { fetchApi } from './apiNetwork';
+import { API_REQUEST_TIMEOUT_MS } from './apiConfiguration';
 
 export const TOKEN_KEY = 'fityav_token';
 export const REFRESH_TOKEN_KEY = 'fityav_refresh_token';
@@ -22,14 +21,6 @@ export const setOnUnauthorized = (handler) => {
 };
 
 export const hasActiveSession = () => activeSessionFlag;
-
-const ensureApiUrl = () => {
-  if (!API_URL) {
-    throw new Error(
-      'Falta EXPO_PUBLIC_API_URL en el archivo .env (ej. http://TU_IP:5000/api).'
-    );
-  }
-};
 
 const persistSessionInternal = async ({ access_token, refresh_token, user }) => {
   if (access_token) await setSecureItem(TOKEN_KEY, access_token);
@@ -110,29 +101,6 @@ export const clearSession = async () => {
   ]);
 };
 
-const fetchWithTimeout = async (
-  url,
-  options = {},
-  timeoutMs = REQUEST_TIMEOUT_MS,
-  fetchImpl = fetch
-) => {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    return await fetchImpl(url, { ...options, signal: controller.signal });
-  } catch (error) {
-    if (error?.name === 'AbortError') {
-      throw new Error('Tiempo de espera agotado al conectar con el servidor.');
-    }
-    const detail = error?.message ? ` (${error.message})` : '';
-    console.warn('[API fetch error]', url, error);
-    throw new Error(`No se pudo conectar con el servidor.${detail}`);
-  } finally {
-    clearTimeout(timeoutId);
-  }
-};
-
 const parseJsonSafe = async (response) => {
   if (response.status === 204 || response.status === 205) return null;
   const contentType = response.headers.get('content-type') || '';
@@ -171,11 +139,11 @@ const refreshAccessToken = async () => {
       throw new Error('Tu sesión expiró. Inicia sesión nuevamente.');
     }
 
-    const response = await fetchWithTimeout(`${API_URL}/auth/refresh`, {
+    const response = await fetchApi('/auth/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
-    });
+    }, API_REQUEST_TIMEOUT_MS);
 
     if (sessionVersion !== startedVersion) {
       throw new Error('La sesión cambió durante la renovación.');
@@ -219,11 +187,10 @@ const refreshAccessToken = async () => {
 };
 
 export const apiRequest = async (endpoint, method = 'GET', data = null, options = {}) => {
-  ensureApiUrl();
   const {
     skipAuth = false,
     _isRetry = false,
-    timeoutMs = REQUEST_TIMEOUT_MS,
+    timeoutMs = API_REQUEST_TIMEOUT_MS,
   } = options;
   const requestVersion = sessionVersion;
   const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
@@ -237,8 +204,8 @@ export const apiRequest = async (endpoint, method = 'GET', data = null, options 
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetchWithTimeout(
-    `${API_URL}${endpoint}`,
+  const response = await fetchApi(
+    endpoint,
     {
       method,
       headers,
